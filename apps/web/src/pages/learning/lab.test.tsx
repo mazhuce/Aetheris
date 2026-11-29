@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { App as AntdApp } from 'antd'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -22,6 +22,7 @@ function page() {
       <AntdApp>
         <Routes>
           <Route path="/learning/labs/:code" element={<LearningLabPage />} />
+          <Route path="/learning/tasks" element={<h1>实训任务列表</h1>} />
         </Routes>
       </AntdApp>
     </MemoryRouter>
@@ -97,7 +98,7 @@ describe('learning lab request state', () => {
     expect(screen.getByRole('button', { name: /上一题：基础查询/ })).toBeInTheDocument()
     expect(screen.getByText('第 2 / 3 题')).toBeInTheDocument()
   })
-  it('offers a path return when the last lab passes', async () => {
+  it('returns to the task list from the passing result on the last lab', async () => {
     vi.mocked(api.getLab).mockResolvedValue({ ...baseLab, passed: false })
     vi.mocked(api.listSubmissions).mockResolvedValue([])
     vi.mocked(api.submitLab).mockResolvedValue({
@@ -110,7 +111,9 @@ describe('learning lab request state', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /提交判分/ }))
 
-    expect(await screen.findByRole('button', { name: '返回学习路径' })).toBeInTheDocument()
+    const result = await screen.findByRole('region', { name: '判分结果' })
+    fireEvent.click(within(result).getByRole('button', { name: '返回实训任务' }))
+    expect(await screen.findByRole('heading', { name: '实训任务列表' })).toBeInTheDocument()
   })
   it('renders the rule hint returned by the service', async () => {
     vi.mocked(api.getLab).mockResolvedValue(baseLab)
