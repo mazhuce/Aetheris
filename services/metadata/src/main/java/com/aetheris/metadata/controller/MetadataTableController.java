@@ -14,11 +14,13 @@ import com.aetheris.metadata.service.BusinessDomainService;
 import com.aetheris.metadata.service.MetadataSyncService;
 import com.aetheris.metadata.service.MetadataTableService;
 import com.aetheris.metadata.service.WarehouseMapService;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -29,8 +31,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 @RestController
 @RequestMapping("/api/metadata/tables")
@@ -152,6 +156,7 @@ public class MetadataTableController {
     @PostMapping
     public MetadataTable create(HttpServletRequest request, @Valid @RequestBody MetadataTable table) {
         security.require(request, "table", null, "create", domainCtx(table.getBusinessDomainId()));
+        requireBoundSource(request, table, table.getDatasourceId());
         table.setSource("manual");
         applyBusinessDomain(table);
         service.save(table);
@@ -159,18 +164,50 @@ public class MetadataTableController {
     }
 
     @PutMapping("/{id}")
+    @Transactional
     public ResponseEntity<MetadataTable> update(HttpServletRequest request, @PathVariable Long id,
                                                 @Valid @RequestBody MetadataTable table) {
-        MetadataTable existing = service.getById(id);
+        security.requireIdentity(request);
+        MetadataTable existing = lockTable(id);
         if (existing == null) {
             return ResponseEntity.notFound().build();
         }
         security.require(request, "table", id, "update", domainCtx(existing.getBusinessDomainId()));
+        Long targetDomain = table.getBusinessDomainId();
+        if (targetDomain != null && !targetDomain.equals(existing.getBusinessDomainId())) {
+            security.require(request, "table", null, "create", domainCtx(targetDomain));
+            applyBusinessDomain(table);
+        } else if (existing.getBusinessDomainId() != null) {
+            table.setDomain(existing.getDomain());
+        }
+        Long targetSource = table.getDatasourceId() == null ? existing.getDatasourceId() : table.getDatasourceId();
+        if (!Objects.equals(targetSource, existing.getDatasourceId())
+                || !Objects.equals(table.getDatasourceName(), existing.getDatasourceName())
+                || !Objects.equals(table.getTableName(), existing.getTableName())
+                || table.getSchemaName() != null && !Objects.equals(table.getSchemaName(), existing.getSchemaName())) {
+            requireBoundSource(request, table, targetSource);
+        }
         table.setId(id);
-        applyBusinessDomain(table);
-        if (table.getLayer() != null) table.setLayerSource("manual");
+        table.setSource(null);
+        table.setCreatedAt(null);
+        table.setSyncedAt(null);
+        table.setUpdatedAt(OffsetDateTime.now());
+        table.setLayerSource(table.getLayer() == null ? null : "manual");
         boolean updated = service.updateById(table);
         return updated ? ResponseEntity.ok(service.getById(id)) : ResponseEntity.notFound().build();
+    }
+
+    private MetadataTable lockTable(Long id) {
+        return service.getOne(new LambdaQueryWrapper<MetadataTable>()
+                .eq(MetadataTable::getId, id).last("FOR UPDATE"));
+    }
+
+    private void requireBoundSource(HttpServletRequest request, MetadataTable table, Long datasourceId) {
+        if (datasourceId == null) return;
+        security.require(request, "datasource", datasourceId, "query", Map.of());
+        DataSource source = dataSourceService.getById(datasourceId);
+        if (source == null) throw new IllegalArgumentException("表所属数据源不可用");
+        table.setDatasourceName(source.getName());
     }
 
     private void applyBusinessDomain(MetadataTable table) {
@@ -181,8 +218,10 @@ public class MetadataTableController {
     }
 
     @DeleteMapping("/{id}")
+    @Transactional
     public ResponseEntity<Void> delete(HttpServletRequest request, @PathVariable Long id) {
-        MetadataTable existing = service.getById(id);
+        security.requireIdentity(request);
+        MetadataTable existing = lockTable(id);
         if (existing == null) {
             return ResponseEntity.notFound().build();
         }
@@ -197,6 +236,7 @@ public class MetadataTableController {
         // 元数据采集同时读数据源并写表元数据：要求数据源查询与表更新两级能力，
         // admin 全量通过；viewer 默认无写权限被拒绝。
         security.require(request, "table", null, "update", Map.of());
+        security.require(request, "datasource", syncRequest.datasourceId(), "query", Map.of());
         DataSource dataSource = dataSourceService.getById(syncRequest.datasourceId());
         if (dataSource == null) {
             return ResponseEntity.notFound().build();
@@ -206,7 +246,8 @@ public class MetadataTableController {
         } catch (IllegalArgumentException error) {
             return ResponseEntity.badRequest().body(Map.of("message", error.getMessage()));
         } catch (Exception error) {
-            log.warn("Metadata sync failed for datasource {}", syncRequest.datasourceId(), error);
+            log.warn("Metadata sync failed for datasource {}, category={}",
+                    syncRequest.datasourceId(), error.getClass().getSimpleName());
             return ResponseEntity.status(502).body(Map.of("message", "元数据采集失败，请检查数据源连通性"));
         }
     }

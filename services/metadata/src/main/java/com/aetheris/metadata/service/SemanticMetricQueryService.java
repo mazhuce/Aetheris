@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.StreamSupport;
 
 /** 将已发布指标编译为受控、只读 SQL；消费方不提交任意 SQL。 */
@@ -51,15 +52,20 @@ public class SemanticMetricQueryService {
         this.objectMapper = objectMapper;
     }
 
-    public Map<String, Object> validate(MetricDefinition metric) {
-        ValidationContext context = context(metric);
+    public Map<String, Object> validateAuthorized(MetricDefinition metric, Consumer<MetadataTable> authorizeTable) {
+        ValidationContext context = context(metric, authorizeTable);
         return Map.of("valid", true, "sourceTable", qualifiedName(context.table()),
                 "columns", context.columns().size(), "dimensions", context.defaultDimensions().size(),
                 "message", "指标口径、数据表、字段、维度和模型绑定校验通过");
     }
 
     public Map<String, Object> query(MetricDefinition metric, MetricQueryRequest request) {
-        ValidationContext context = context(metric);
+        return queryAuthorized(metric, request, table -> {});
+    }
+
+    public Map<String, Object> queryAuthorized(MetricDefinition metric, MetricQueryRequest request,
+            Consumer<MetadataTable> authorizeTable) {
+        ValidationContext context = context(metric, authorizeTable);
         MetricQueryRequest actual = request == null ? new MetricQueryRequest(List.of(), null, null, null, null) : request;
         List<SemanticDimension> dimensions = resolveDimensions(context, actual.dimensions());
         String grain = StringUtils.hasText(actual.timeGrain())
@@ -84,11 +90,13 @@ public class SemanticMetricQueryService {
         return result;
     }
 
-    private ValidationContext context(MetricDefinition metric) {
+    private ValidationContext context(MetricDefinition metric, Consumer<MetadataTable> authorizeTable) {
         if (metric.getBusinessDomainId() != null) domainService.require(metric.getBusinessDomainId());
         if (metric.getSourceTableId() == null) throw new IllegalArgumentException("指标必须绑定来源表");
         MetadataTable table = tableService.getById(metric.getSourceTableId());
-        if (table == null || "stale".equals(table.getStatus())) throw new IllegalArgumentException("指标来源表不存在或已失效");
+        if (table == null) throw new IllegalArgumentException("指标来源表不存在或已失效");
+        authorizeTable.accept(table);
+        if ("stale".equals(table.getStatus())) throw new IllegalArgumentException("指标来源表不存在或已失效");
         DataSource source = table.getDatasourceId() == null ? null : dataSourceService.getById(table.getDatasourceId());
         if (source == null) throw new IllegalArgumentException("指标来源表所属数据源不存在");
         List<DataSourceColumnDto> columns = jdbcService.listColumns(source, table.getSchemaName(), table.getTableName());

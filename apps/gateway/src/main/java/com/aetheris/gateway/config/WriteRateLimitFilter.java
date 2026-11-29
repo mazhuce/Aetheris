@@ -83,13 +83,13 @@ public class WriteRateLimitFilter implements GlobalFilter, Ordered {
                             java.util.List.of(String.valueOf(windowMillis * 2)))
                     .next()
                     .switchIfEmpty(Mono.error(new IllegalStateException("Redis rate limit returned no value")))
-                    .flatMap(count -> respond(exchange, chain, count, now))
                     // Rate limiting is a security boundary; do not silently fall
                     // back to a per-instance counter when shared state is down.
                     .onErrorResume(error -> {
                         exchange.getResponse().setStatusCode(HttpStatus.SERVICE_UNAVAILABLE);
-                        return exchange.getResponse().setComplete();
-                    });
+                        return exchange.getResponse().setComplete().then(Mono.empty());
+                    })
+                    .flatMap(count -> respond(exchange, chain, count, now));
         }
         AtomicReference<Window> accepted = new AtomicReference<>();
         windows.asMap().compute(key, (ignored, current) -> {

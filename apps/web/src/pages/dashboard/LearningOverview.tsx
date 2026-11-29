@@ -13,9 +13,8 @@ import {
   type ProjectView
 } from '@/api/learning'
 import DataSurface from '@/components/DataSurface'
-import { LoadingState } from '@/components/FeedbackState'
-
-const ACTIVE_PATH_STORAGE_KEY = 'aetheris.learning.activePath'
+import { ErrorState, LoadingState } from '@/components/FeedbackState'
+import { readActivePath } from '@/pages/learning/activePath'
 
 /** 学习者首页概览：复用学习中心接口，展示进度、凭证与下一步。 */
 export default function LearningOverview() {
@@ -25,10 +24,12 @@ export default function LearningOverview() {
   const [projects, setProjects] = useState<ProjectView[]>([])
   const [detail, setDetail] = useState<LearningPathDetail | null>(null)
   const [loading, setLoading] = useState(true)
+  const [revision, setRevision] = useState(0)
 
   useEffect(() => {
     let cancelled = false
-    const stored = localStorage.getItem(ACTIVE_PATH_STORAGE_KEY)
+    const stored = readActivePath()
+    setLoading(true)
     void Promise.allSettled([listLearningPaths(), getProgress(), listProjects()])
       .then(async ([pathResult, progressResult, projectResult]) => {
         if (cancelled) return
@@ -48,16 +49,16 @@ export default function LearningOverview() {
         if (!cancelled) setLoading(false)
       })
     return () => { cancelled = true }
-  }, [])
+  }, [revision])
 
-  if (!loading && !progress) return null
+  if (!loading && !progress) return <ErrorState title="学习进度暂未加载" description="请重新加载进度和完成记录。" onRetry={() => setRevision((value) => value + 1)} />
 
-  const activeSummary = paths.find((item) => item.code === detail?.code) ?? paths[0]
+  const activeSummary = paths.find((item) => item.code === (detail?.code ?? readActivePath())) ?? paths[0]
   const nextLab = detail?.modules.flatMap((module) => module.labs).find((lab) => !lab.passed)
   const completedProjects = projects.filter((project) => project.labCount > 0 && project.passedLabs >= project.labCount).length
   const metrics = [
     { label: '已完成任务', value: progress ? `${progress.completed}/${progress.total}` : '—', detail: '覆盖当前全部路径' },
-    { label: '平均得分', value: progress ? `${progress.averageScore}` : '—', detail: '通过任务的最佳分均值' },
+    { label: '通过任务均分', value: progress ? `${progress.averageScore}` : '—', detail: '每项任务取最高通过分' },
     { label: '路径凭证', value: progress ? `${progress.credentials.length}` : '—', detail: '完成整条路径后发放' },
     { label: '实战项目', value: projects.length ? `${completedProjects}/${projects.length}` : '—', detail: '全部任务通过后完成' }
   ]

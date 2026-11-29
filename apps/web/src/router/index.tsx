@@ -3,9 +3,10 @@ import { createBrowserRouter, Navigate } from 'react-router-dom'
 import BasicLayout from '@/layouts/BasicLayout'
 import RequireAuth from '@/components/RequireAuth'
 import RequireRole from '@/components/RequireRole'
+import { ErrorState } from '@/components/FeedbackState'
 import { firstAvailablePath, navModules } from '@/constants/navigation'
-import { getCurrentRole } from '@/utils/access'
 import { usePreferences } from '@/contexts/PreferencesContext'
+import { useNavigation } from '@/contexts/NavigationContext'
 import RouteErrorBoundary from './RouteErrorBoundary'
 
 const LoginPage = lazy(() => import('@/pages/login'))
@@ -73,6 +74,10 @@ const WorkflowGraphPage = lazy(() => import('@/pages/development/workflows'))
 const SubscriptionPage = lazy(() => import('@/pages/services/subscriptions'))
 const ServiceAuthorizationPage = lazy(() => import('@/pages/services/authorization'))
 const LearningCenterPage = lazy(() => import('@/pages/learning'))
+const LearningHomePage = lazy(() => import('@/pages/learning/home'))
+const LearningProjectsPage = lazy(() => import('@/pages/learning/projects'))
+const LearningInterviewPage = lazy(() => import('@/pages/learning/interview'))
+const LearningKnowledgePage = lazy(() => import('@/pages/learning/knowledge'))
 const LearningPortfolioPage = lazy(() => import('@/pages/learning/portfolio'))
 const LearningLabPage = lazy(() => import('@/pages/learning/lab'))
 const LearningProjectPage = lazy(() => import('@/pages/learning/project'))
@@ -85,14 +90,29 @@ function Deferred({ children }: { children: ReactNode }) {
 
 /** 一级模块根路径 → 默认二级页（运行时按当前角色解析，避免加载期固化角色）。 */
 function ModuleRedirect({ moduleKey }: { moduleKey: string }) {
-  const module = navModules.find((item) => item.key === moduleKey)
+  const { platformModules, accessPending, accessUnavailable, retryAccess, role } = useNavigation('/platform')
+  if (accessPending) return <div className="route-loading">正在检查工作区权限…</div>
+  if (accessUnavailable) return <ErrorState title="暂未能确认数据工作区权限" description="请重新检查本账号的授权。" onRetry={retryAccess} />
+  const module = platformModules.find((item) => item.key === moduleKey)
   if (!module) return <Navigate to="/learning/overview" replace />
-  return <Navigate to={firstAvailablePath(module, getCurrentRole())} replace />
+  return <Navigate to={firstAvailablePath(module, role)} replace />
 }
 
 function HomeRedirect() {
   const { homePath } = usePreferences()
-  return <Navigate to={homePath} replace />
+  const { role, accessPending, denied } = useNavigation(homePath)
+  if (denied && accessPending) return <div className="route-loading">正在检查工作区权限…</div>
+  const defaultPath = role === 'admin' ? '/platform/overview' : '/learning/overview'
+  return <Navigate to={homePath === '/learning/overview' || denied ? defaultPath : homePath} replace />
+}
+
+function PlatformRedirect() {
+  const { role, platformModules, accessPending, accessUnavailable, retryAccess } = useNavigation('/platform')
+  if (role === 'admin') return <Navigate to="/platform/overview" replace />
+  if (accessPending) return <div className="route-loading">正在检查工作区权限…</div>
+  if (accessUnavailable) return <ErrorState title="暂未能确认数据工作区权限" description="请重新检查本账号的授权。" onRetry={retryAccess} />
+  const first = platformModules.find((module) => module.key !== 'workbench') ?? platformModules[0]
+  return <Navigate to={first ? firstAvailablePath(first, role) : '/learning/overview'} replace />
 }
 
 export const router = createBrowserRouter([
@@ -119,19 +139,16 @@ export const router = createBrowserRouter([
       { index: true, element: <HomeRedirect /> },
 
       // 学习中心
-      { path: 'learning/overview', element: <Dashboard /> },
+      { path: 'learning/overview', element: <LearningHomePage /> },
       { path: 'learning', element: <LearningCenterPage /> },
+      { path: 'learning/tasks', element: <LearningCenterPage tasks /> },
+      { path: 'learning/projects', element: <LearningProjectsPage /> },
+      { path: 'learning/interview', element: <LearningInterviewPage /> },
+      { path: 'learning/knowledge', element: <LearningKnowledgePage /> },
       { path: 'learning/portfolio', element: <LearningPortfolioPage /> },
       { path: 'learning/labs/:code', element: <LearningLabPage /> },
       { path: 'learning/projects/:code', element: <LearningProjectPage /> },
-      {
-        path: 'learning/admin',
-        element: (
-          <RequireRole role="admin">
-            <LearningAdminPage />
-          </RequireRole>
-        )
-      },
+      { path: 'learning/admin', element: <LearningAdminPage /> },
       {
         path: 'learning/mcp',
         element: (
@@ -141,8 +158,9 @@ export const router = createBrowserRouter([
         )
       },
 
-      // 工作台（数据概览已并入学习中心）
-      { path: 'workbench', element: <Navigate to="/learning/overview" replace /> },
+      { path: 'platform', element: <PlatformRedirect /> },
+      { path: 'platform/overview', element: <Dashboard /> },
+      { path: 'workbench', element: <HomeRedirect /> },
       { path: 'workbench/todos', element: <TodosPage /> },
 
       // 数据接入
@@ -290,12 +308,13 @@ export const router = createBrowserRouter([
 
       // 一级模块根路径重定向；未交付模块不注册入口。
       ...navModules
+        .filter((module) => !['learning', 'practice', 'career', 'workbench'].includes(module.key))
         .filter((module) => module.children.some((child) => child.status === 'available'))
         .filter((module) => !module.children.some((child) => child.path === `/${module.key}` && child.status === 'available'))
         .map((module) => ({ path: module.key, element: <ModuleRedirect moduleKey={module.key} /> })),
 
       // 旧路由兼容重定向
-      { path: 'dashboard', element: <Navigate to="/learning/overview" replace /> },
+      { path: 'dashboard', element: <HomeRedirect /> },
       { path: 'metadata/datasource', element: <Navigate to="/integration/sources" replace /> },
       { path: 'metadata/tables', element: <Navigate to="/governance/metadata" replace /> },
       { path: 'metadata/warehouse', element: <Navigate to="/modeling/physical-models" replace /> },

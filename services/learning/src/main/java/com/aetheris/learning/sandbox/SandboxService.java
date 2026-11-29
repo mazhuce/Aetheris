@@ -5,12 +5,16 @@ import com.aetheris.learning.model.LearningModels;
 import com.aetheris.learning.repository.LearningRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -21,7 +25,7 @@ import java.util.Optional;
  *
  * <p>Medium 档（L6 生产工程类任务）增加并发槽位：全平台同时最多
  * {@code aetheris.learning.sandbox.medium-concurrency} 个学员占用，本人复用自己的沙箱不占新槽。
- * 槽位申请在进程内互斥，单实例下超卖为 0；多实例部署需要升级为数据库级槽位（M5 事项）。</p>
+ * 创建、重置、回收和判分使用相同的 PostgreSQL 事务锁。</p>
  */
 @Service
 public class SandboxService {
@@ -37,12 +41,14 @@ public class SandboxService {
     private final LearningRepository repository;
     private final JdbcTemplate jdbcTemplate;
     private final LearningProperties properties;
-    private final Object mediumSlotLock = new Object();
+    private final TransactionTemplate transactions;
 
-    public SandboxService(LearningRepository repository, JdbcTemplate jdbcTemplate, LearningProperties properties) {
+    public SandboxService(LearningRepository repository, JdbcTemplate jdbcTemplate, LearningProperties properties,
+                          PlatformTransactionManager transactionManager) {
         this.repository = repository;
         this.jdbcTemplate = jdbcTemplate;
         this.properties = properties;
+        this.transactions = new TransactionTemplate(transactionManager);
     }
 
     /** 便捷入口：按任务定义的沙箱档位启动。 */
@@ -59,45 +65,45 @@ public class SandboxService {
         return repository.findLab(labCode).map(LearningModels.LabRecord::sandboxTier).orElse("light");
     }
 
-    public LearningModels.SandboxInfo ensure(long uid, String username, String labCode, String tier) {        String effectiveTier = "medium".equals(tier) ? "medium" : "light";
+    public LearningModels.SandboxInfo ensure(long uid, String username, String labCode, String tier) {
+        String schema = schemaOf(uid);
+        return Objects.requireNonNull(transactions.execute(status -> {
+            acquireLock(schema);
+            return ensureLocked(uid, username, labCode, tier, schema);
+        }));
+    }
+
+    private LearningModels.SandboxInfo ensureLocked(long uid, String username, String labCode, String tier, String schema) {
+        String effectiveTier = "medium".equals(tier) ? "medium" : "light";
         Instant now = Instant.now();
-        synchronized (mediumSlotLock) {
-            Optional<LearningModels.SandboxRow> active = repository.findActiveSandbox(uid);
-            if (active.isPresent() && active.get().expiresAt().isAfter(now)) {
-                LearningModels.SandboxRow row = active.get();
-                boolean tierUpgrade = "medium".equals(effectiveTier) && !"medium".equals(row.tier());
-                if (tierUpgrade) {
-                    requireMediumSlot(uid, row);
-                }
-                createSchema(row.schemaName());
-                createMissingTables(row.schemaName());
-                if (!labCode.equals(row.labCode()) || tierUpgrade) {
-                    Instant extended = now.plus(properties.getSandbox().getTtlHours(), ChronoUnit.HOURS);
-                    repository.updateSandboxLab(row.id(), labCode, effectiveTier, extended);
-                    return repository.findActiveSandbox(uid).map(LearningModels.SandboxRow::toInfo)
-                            .orElseThrow(() -> new IllegalStateException("沙箱状态更新失败"));
-                }
-                return row.toInfo();
-            }
+        Optional<LearningModels.SandboxRow> active = repository.findActiveSandbox(uid);
+        active.ifPresent(row -> verifySchema(row, schema));
+        var expiry = now.plus(properties.getSandbox().getTtlHours(), ChronoUnit.HOURS);
+        if (active.isPresent() && active.get().expiresAt().isAfter(now)) {
+            var row = active.get();
+            boolean tierUpgrade = "medium".equals(effectiveTier) && !"medium".equals(row.tier());
+            if (tierUpgrade) requireMediumSlot(uid);
+            createSchema(schema);
+            createMissingTables(schema);
+            if (labCode.equals(row.labCode()) && effectiveTier.equals(row.toInfo().tier())) return row.toInfo();
+            repository.updateSandboxLab(row.id(), labCode, effectiveTier, expiry);
+        } else {
+            if ("medium".equals(effectiveTier)) requireMediumSlot(uid);
             if (active.isPresent()) {
-                dropSchema(active.get().schemaName());
+                dropSchema(schema);
                 repository.markSandboxDropped(active.get().id());
                 repository.insertLearningEvent(uid, "sandbox_expired_recovered", null, labCode, null);
             }
-            if ("medium".equals(effectiveTier)) {
-                requireMediumSlot(uid, null);
-            }
-            String schema = schemaOf(uid);
             createSchema(schema);
             createMissingTables(schema);
-            Instant expiresAt = now.plus(properties.getSandbox().getTtlHours(), ChronoUnit.HOURS);
-            repository.insertSandbox(uid, username, labCode, schema, effectiveTier, expiresAt);
-            return repository.findActiveSandbox(uid).map(LearningModels.SandboxRow::toInfo)
-                    .orElseThrow(() -> new IllegalStateException("沙箱创建后未能读取"));
+            repository.insertSandbox(uid, username, labCode, schema, effectiveTier, expiry);
         }
+        return repository.findActiveSandbox(uid).map(LearningModels.SandboxRow::toInfo)
+                .orElseThrow(() -> new IllegalStateException("沙箱状态更新失败"));
     }
 
-    private void requireMediumSlot(long uid, LearningModels.SandboxRow current) {
+    private void requireMediumSlot(long uid) {
+        acquireLock("medium-slots");
         int occupied = repository.countActiveMediumSandboxes(uid);
         int capacity = properties.getSandbox().getMediumConcurrency();
         if (occupied >= capacity) {
@@ -108,32 +114,57 @@ public class SandboxService {
         }
     }
 
-    /** 重置只影响调用者自己的 schema，同时释放 Medium 槽位。 */
+    /** 重置同一学员的 schema 和状态记录，两者在同一事务中生效。 */
     public LearningModels.SandboxInfo reset(long uid, String username, String labCode, String tier) {
-        String effectiveTier = "medium".equals(tier) ? "medium" : "light";
-        // 删除与重建必须作为一个整体，否则并发重置会互相删掉刚建好的 schema。
-        synchronized (mediumSlotLock) {
-            String schema = schemaOf(uid);
-            repository.findActiveSandbox(uid).ifPresent(row -> repository.markSandboxDropped(row.id()));
+        String schema = schemaOf(uid);
+        return Objects.requireNonNull(transactions.execute(status -> {
+            acquireLock(schema);
+            repository.findActiveSandbox(uid).ifPresent(row -> {
+                verifySchema(row, schema);
+                repository.markSandboxDropped(row.id());
+            });
             dropSchema(schema);
-            LearningModels.SandboxInfo info = ensure(uid, username, labCode, effectiveTier);
+            LearningModels.SandboxInfo info = ensureLocked(uid, username, labCode, tier, schema);
             repository.insertLearningEvent(uid, "lab_reset", null, labCode, null);
             return info;
-        }
+        }));
     }
 
     public int recycleExpired(int limit) {
         int recycled = 0;
         for (LearningModels.SandboxRow ref : repository.listExpiredSandboxes(limit)) {
             try {
-                dropSchema(ref.schemaName());
-                repository.markSandboxDropped(ref.id());
-                recycled++;
+                if (Boolean.TRUE.equals(transactions.execute(status -> recycleIfCurrent(ref)))) recycled++;
             } catch (RuntimeException failure) {
-                log.warn("回收沙箱失败 schema={} reason={}", ref.schemaName(), failure.getMessage());
+                log.warn("回收沙箱失败 id={} category={}", ref.id(), failure.getClass().getSimpleName());
             }
         }
         return recycled;
+    }
+
+    private boolean recycleIfCurrent(LearningModels.SandboxRow candidate) {
+        String schema = schemaOf(candidate.learnerUid());
+        acquireLock(schema);
+        var active = repository.findActiveSandbox(candidate.learnerUid()).orElse(null);
+        if (active == null || active.id() != candidate.id() || active.expiresAt().isAfter(Instant.now())) return false;
+        verifySchema(active, schema);
+        dropSchema(schema);
+        repository.markSandboxDropped(active.id());
+        return true;
+    }
+
+    private void acquireLock(String scope) {
+        jdbcTemplate.execute((ConnectionCallback<Void>) connection -> {
+            try (var settings = connection.createStatement()) {
+                settings.execute("SET LOCAL lock_timeout = '8s'");
+            }
+            SandboxDatabaseLock.acquire(connection, scope);
+            return null;
+        });
+    }
+
+    private static void verifySchema(LearningModels.SandboxRow row, String schema) {
+        if (!schema.equals(row.schemaName())) throw new IllegalStateException("沙箱归属校验失败");
     }
 
     public static String schemaOf(long uid) {
@@ -152,23 +183,15 @@ public class SandboxService {
             jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS " + schema + "." + table
                     + " AS TABLE teach." + table);
         }
-        // 学员 SQL 以最小权限角色执行：只授予本 schema，默认权限覆盖后续重置出的表。
-        String role = properties.getSandbox().getDbRole();
-        if (role == null || !role.matches("^[a-z_][a-z0-9_]{0,62}$")) {
-            throw new IllegalStateException("沙箱执行角色配置非法");
-        }
-        jdbcTemplate.execute("GRANT USAGE ON SCHEMA " + schema + " TO " + role);
-        jdbcTemplate.execute("GRANT ALL ON ALL TABLES IN SCHEMA " + schema + " TO " + role);
-        jdbcTemplate.execute("ALTER DEFAULT PRIVILEGES IN SCHEMA " + schema + " GRANT ALL ON TABLES TO " + role);
     }
 
     private void dropSchema(String schema) {
-        if (schema == null || !schema.matches("^sb_u[0-9]{1,18}$")) return;
+        guard(schema);
         jdbcTemplate.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
     }
 
     private static void guard(String schema) {
-        if (schema == null || !schema.matches("^sb_u[0-9]{1,18}$")) {
+        if (schema == null || !schema.matches("^sb_u[1-9][0-9]{0,18}$")) {
             throw new IllegalStateException("非法沙箱 schema");
         }
     }

@@ -103,6 +103,7 @@ class AuthUserAdminControllerTest {
 
         assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
         verify(userService, never()).removeById(1L);
+        verify(userService, never()).remove(any(Wrapper.class));
     }
 
     private AuthUser user(Long id, String username, String role, String status) {
@@ -150,6 +151,7 @@ class AuthUserAdminControllerTest {
         when(userService.getById(2L)).thenReturn(target);
         when(userService.count(any(Wrapper.class))).thenReturn(2L);
         when(encoder.encode(anyString())).thenReturn("new-hash");
+        when(userService.update(any(AuthUser.class), any(LambdaUpdateWrapper.class))).thenReturn(true);
         AuthUserAdminController controller = new AuthUserAdminController(userService, encoder, mock(AdminGuard.class));
 
         ResponseEntity<?> response = controller.update(2L, "admin", null,
@@ -161,6 +163,31 @@ class AuthUserAdminControllerTest {
         assertEquals("新昵称", target.getNickname());
         // update 调用包含 null 字段显式置空
         verify(userService).update(any(AuthUser.class), any(LambdaUpdateWrapper.class));
+    }
+
+    @Test
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    void staleProfileEditCannotOverwriteChangedSecurityVersion() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), "stale-profile-test"), AuthUser.class);
+        AuthUserService users = mock(AuthUserService.class);
+        AuthUser snapshot = user(2L, "alice", "viewer", "active");
+        snapshot.setAccessVersion(7L);
+        when(users.getById(2L)).thenReturn(snapshot);
+        // A version mismatch affects zero rows; no successful update may be reported.
+        when(users.update(any(AuthUser.class), any(LambdaUpdateWrapper.class))).thenReturn(false);
+        var controller = new AuthUserAdminController(users, mock(PasswordEncoder.class), mock(AdminGuard.class));
+
+        var response = controller.update(2L, "admin", null,
+                new UpdateAuthUserRequest(null, "new nickname", null, null, null, null));
+
+        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+        ArgumentCaptor<LambdaUpdateWrapper> wrapper = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(users).update(any(AuthUser.class), wrapper.capture());
+        org.junit.jupiter.api.Assertions.assertTrue(wrapper.getValue().getSqlSegment().contains("access_version"));
+        org.junit.jupiter.api.Assertions.assertTrue(wrapper.getValue().getParamNameValuePairs().containsValue(7L));
+        assertNull(snapshot.getPasswordHash());
     }
 
     @Test
@@ -178,13 +205,57 @@ class AuthUserAdminControllerTest {
         AuthUser target = user(2L, "viewer1", "viewer", "active");
         when(userService.getById(2L)).thenReturn(target);
         when(userService.count(any(Wrapper.class))).thenReturn(2L);
+        when(userService.remove(any(Wrapper.class))).thenReturn(true);
         AuthUserAdminController controller = new AuthUserAdminController(userService, mock(PasswordEncoder.class), mock(AdminGuard.class));
 
         ResponseEntity<?> response = controller.delete(2L, "admin", null);
 
         assertEquals(HttpStatus.NO_CONTENT, response.getStatusCode());
         assertNull(response.getBody());
-        verify(userService).removeById(2L);
+        verify(userService).remove(any(Wrapper.class));
+    }
+
+    @Test
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    void deletionChecksReadVersionAndReportsConflictIfAccountChanged() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), "delete-version-test"), AuthUser.class);
+        AuthUserService users = mock(AuthUserService.class);
+        var account = user(2L, "alice", "viewer", "active");
+        account.setAccessVersion(9L);
+        when(users.getById(2L)).thenReturn(account);
+        when(users.remove(any(Wrapper.class))).thenReturn(false);
+        AdminGuard guard = mock(AdminGuard.class);
+        var controller = new AuthUserAdminController(users, mock(PasswordEncoder.class), guard);
+        assertEquals(HttpStatus.CONFLICT, controller.delete(2L, "admin", null).getStatusCode());
+        var order = org.mockito.Mockito.inOrder(users, guard);
+        order.verify(users).lockAccountMutations();
+        order.verify(guard).requireManage("admin", null);
+        order.verify(users).getById(2L);
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper> where =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class);
+        verify(users).remove(where.capture());
+        org.junit.jupiter.api.Assertions.assertTrue(where.getValue().getSqlSegment().contains("access_version"));
+        org.junit.jupiter.api.Assertions.assertTrue(where.getValue().getParamNameValuePairs().containsValue(9L));
+    }
+
+    @Test
+    void accountWritesUseReadCommittedTransactionsAndLockBeforeAuthorization() throws Exception {
+        for (var method : AuthUserAdminController.class.getDeclaredMethods()) {
+            if (!List.of("create", "update", "delete").contains(method.getName())) continue;
+            var transaction = method.getAnnotation(org.springframework.transaction.annotation.Transactional.class);
+            org.junit.jupiter.api.Assertions.assertNotNull(transaction);
+            assertEquals(org.springframework.transaction.annotation.Isolation.READ_COMMITTED, transaction.isolation());
+        }
+        AuthUserService users = mock(AuthUserService.class);
+        AdminGuard guard = mock(AdminGuard.class);
+        var controller = new AuthUserAdminController(users, mock(PasswordEncoder.class), guard);
+        controller.update(99L, "admin", null, new UpdateAuthUserRequest(null, null, null, null, null, null));
+        var order = org.mockito.Mockito.inOrder(users, guard);
+        order.verify(users).lockAccountMutations();
+        order.verify(guard).requireManage("admin", null);
+        order.verify(users).getById(99L);
     }
 
     @Test
@@ -208,5 +279,6 @@ class AuthUserAdminControllerTest {
 
         assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
         verify(userService, never()).removeById(1L);
+        verify(userService, never()).remove(any(Wrapper.class));
     }
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Alert, App, Button, Form, Input, InputNumber, Modal, Select, Space, Table, Tag } from 'antd'
 import type { TableColumnsType } from 'antd'
+import { isAxiosError } from 'axios'
 import { CloudSyncOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons'
 import { useLocation } from 'react-router-dom'
 import PageHeader from '@/components/PageHeader'
@@ -89,15 +90,17 @@ export default function MetadataTablePage() {
           <div>
             <div>数据源：{result.datasourceName}</div>
             <div>采集范围：{result.schemas.join('、') || '—'}</div>
-            <div>发现表 {result.scanned} 张：新增 {result.created}、更新 {result.updated}、标记消失 {result.removed}、跳过手工登记 {result.skipped}</div>
+            <div>发现表 {result.scanned} 张：新增 {result.created}、更新 {result.updated}、标记消失 {result.removed}、跳过 {result.skipped}</div>
             {result.failures.length > 0 && (
-              <div className="sync-warning">部分库采集失败：{result.failures.join('；')}</div>
+              <div className="sync-warning">采集提示：{result.failures.join('；')}</div>
             )}
           </div>
         )
       })
-    } catch {
-      message.error('采集失败，请检查数据源连通性')
+    } catch (error) {
+      message.error(isAxiosError(error) && error.response?.status === 403
+        ? '当前账号没有采集此数据源所需的权限'
+        : '采集失败，请稍后重试')
     } finally {
       setSyncing(false)
     }

@@ -1,11 +1,16 @@
 package com.aetheris.learning.grading;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.postgresql.core.Parser;
+import org.postgresql.core.SqlCommandType;
 
+import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.regex.Matcher;
+import java.util.Set;
+import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 
 /**
@@ -34,7 +39,113 @@ public final class SqlGuard {
             "\\b(pg_read_file|pg_read_binary_file|pg_ls_dir|lo_import|lo_export|dblink|copy)\\b",
             Pattern.CASE_INSENSITIVE);
 
+    private static final String NAME = "\"(?:[^\"]|\"\")*\"|[\\p{L}_][\\p{L}\\p{N}_$]*";
+    private static final Pattern IDENTIFIER = Pattern.compile(NAME);
+    private static final Pattern TOKEN = Pattern.compile(NAME + "|[^\\s]");
+    private static final Set<String> FUNCTIONS = Set.of(
+            "abs", "avg", "btrim", "ceil", "ceiling", "char_length", "coalesce", "concat", "concat_ws", "count",
+            "cume_dist", "date_part", "date_trunc", "dense_rank", "extract", "first_value", "floor", "greatest",
+            "grouping", "lag", "last_value", "lead", "least", "left", "length", "lower", "lpad", "ltrim", "max",
+            "min", "mod", "now", "nth_value", "ntile", "nullif", "octet_length", "percent_rank", "percentile_cont",
+            "percentile_disc", "position", "power", "rank", "replace", "right", "round", "row_number", "rpad", "rtrim",
+            "sign", "split_part", "sqrt", "stddev", "stddev_pop", "stddev_samp", "string_agg", "substr", "substring",
+            "sum", "to_char", "to_date", "to_number", "translate", "trim", "trunc", "upper", "variance");
+    private static final Set<String> PAREN_SYNTAX = Set.of(
+            "all", "and", "any", "as", "between", "by", "cast", "char", "character", "cross", "cube", "decimal",
+            "distinct", "else", "except", "exists", "filter", "from", "group", "having", "in", "intersect", "join",
+            "lateral", "materialized", "not", "numeric", "on", "only", "or", "over", "partition", "precision",
+            "rollup", "select", "sets", "some", "then", "time", "timestamp", "union", "using", "values", "varchar",
+            "varying", "when", "where", "within");
+    private static final Set<String> READ_WRITE_TOKENS = Set.of("insert", "update", "delete", "merge", "into", "create");
+    private static final Set<String> UNAVAILABLE_TYPES = Set.of(
+            "regclass", "regcollation", "regconfig", "regdictionary", "regnamespace", "regoper", "regoperator",
+            "regproc", "regprocedure", "regrole", "regtype");
+
     private SqlGuard() {
+    }
+
+    /**
+     * Recheck at the execution boundary, including stored course SQL. Use the driver's lexical
+     * rules for statement boundaries. PostgreSQL still validates SQL syntax and object privileges.
+     */
+    static void requireExecutable(String sql, String writeTarget) {
+        try {
+            var statements = Parser.parseJdbcSql(sql, true, false, true, false, false);
+            if (statements.size() != 1) {
+                throw new SqlSandboxExecutor.SqlExecutionException("只允许一条 SQL 语句", "42601");
+            }
+            SqlCommandType type = statements.getFirst().command.getType();
+            boolean valid = writeTarget == null ? type == SqlCommandType.SELECT || type == SqlCommandType.WITH
+                    : type == SqlCommandType.INSERT || type == SqlCommandType.UPDATE || type == SqlCommandType.DELETE;
+            if (!valid) throw new SqlSandboxExecutor.SqlExecutionException("SQL 类型超出当前任务范围", "42501");
+        } catch (SQLException invalid) {
+            throw new SqlSandboxExecutor.SqlExecutionException("无法识别 SQL 结构", "42601");
+        }
+
+        String code = codeOnly(sql, true);
+        if (PLATFORM_SCHEMA.matcher(stripLiteralsAndComments(sql)).find()) {
+            throw new SqlSandboxExecutor.SqlExecutionException("只能访问当前沙箱和教学数据", "42501");
+        }
+        var tokens = TOKEN.matcher(code).results().map(MatchResult::group).toList();
+        Set<Integer> ctes = cteColumns(tokens);
+        for (int i = 0; i < tokens.size(); i++) {
+            String token = tokens.get(i);
+            if (!IDENTIFIER.matcher(token).matches()) continue;
+            boolean quoted = token.startsWith("\"");
+            String name = quoted ? token.substring(1, token.length() - 1).replace("\"\"", "\"")
+                    : token.toLowerCase(Locale.ROOT);
+            if (UNAVAILABLE_TYPES.contains(name) || !quoted && "operator".equals(name)
+                    || writeTarget == null && !quoted && READ_WRITE_TOKENS.contains(name)) {
+                throw new SqlSandboxExecutor.SqlExecutionException("SQL 包含当前任务不允许的操作或数据类型", "42501");
+            }
+            if (i + 1 >= tokens.size() || !"(".equals(tokens.get(i + 1))) continue;
+            boolean qualified = i > 0 && ".".equals(tokens.get(i - 1));
+            if (isInsertTarget(tokens, i, name, writeTarget) || ctes.contains(i)) continue;
+            if (qualified || !(FUNCTIONS.contains(name) || !quoted && PAREN_SYNTAX.contains(name))) {
+                throw new SqlSandboxExecutor.SqlExecutionException("SQL 使用了课程沙箱不支持的函数或语法", "42501");
+            }
+        }
+    }
+
+    private static boolean isInsertTarget(List<String> tokens, int index, String name, String target) {
+        if (!name.equals(target)) return false;
+        int start = index > 2 && ".".equals(tokens.get(index - 1)) ? index - 2 : index;
+        return start == 2 && "insert".equalsIgnoreCase(tokens.get(0)) && "into".equalsIgnoreCase(tokens.get(1));
+    }
+
+    private static Set<Integer> cteColumns(List<String> tokens) {
+        Set<Integer> columns = new HashSet<>();
+        for (int i = 0; i < tokens.size(); i++) {
+            if (!"with".equalsIgnoreCase(tokens.get(i))) continue;
+            int name = i + 1;
+            if (name < tokens.size() && "recursive".equalsIgnoreCase(tokens.get(name))) name++;
+            while (name + 1 < tokens.size() && IDENTIFIER.matcher(tokens.get(name)).matches()) {
+                int as = name + 1;
+                if ("(".equals(tokens.get(as))) {
+                    as = closingParen(tokens, as) + 1;
+                    if (as <= name || as >= tokens.size() || !"as".equalsIgnoreCase(tokens.get(as))) break;
+                    columns.add(name);
+                }
+                if (!"as".equalsIgnoreCase(tokens.get(as))) break;
+                int body = as + 1;
+                if (body < tokens.size() && "not".equalsIgnoreCase(tokens.get(body))) body++;
+                if (body < tokens.size() && "materialized".equalsIgnoreCase(tokens.get(body))) body++;
+                if (body >= tokens.size() || !"(".equals(tokens.get(body))) break;
+                int close = closingParen(tokens, body);
+                if (close < 0 || close + 1 >= tokens.size() || !",".equals(tokens.get(close + 1))) break;
+                name = close + 2;
+            }
+        }
+        return columns;
+    }
+
+    private static int closingParen(List<String> tokens, int start) {
+        int depth = 0;
+        for (int i = start; i < tokens.size(); i++) {
+            if ("(".equals(tokens.get(i))) depth++;
+            if (")".equals(tokens.get(i)) && --depth == 0) return i;
+        }
+        return -1;
     }
 
     public record Check(String key, String label, boolean passed, String detail) {
@@ -112,6 +223,14 @@ public final class SqlGuard {
         safety.add(new Check("no_dangerous_function", "禁止文件与外部访问函数", !dangerousFunction,
                 dangerousFunction ? "包含禁止的文件或外部访问函数。" : "函数使用校验通过。"));
 
+        if (headOk && single) {
+            try {
+                requireExecutable(sql, writeMode ? policy.path("targetTable").asText("") : null);
+            } catch (SqlSandboxExecutor.SqlExecutionException error) {
+                safety.add(new Check("execution_contract", "执行范围", false, error.getMessage()));
+            }
+        }
+
         boolean disallowStar = policy.path("disallowSelectStar").asBoolean(false);
         if (disallowStar) {
             boolean star = STAR.matcher(stripped).find() || QUALIFIED_STAR.matcher(stripped).find();
@@ -152,68 +271,35 @@ public final class SqlGuard {
 
     /** 去掉字符串字面量、行注释与块注释；双引号是标识符而不是字面量，必须保留内容。 */
     static String stripLiteralsAndComments(String sql) {
-        StringBuilder out = new StringBuilder(sql.length());
-        int i = 0;
-        while (i < sql.length()) {
-            char c = sql.charAt(i);
-            if (c == '\'' || c == '"') {
-                char quote = c;
-                boolean identifier = quote == '"';
-                out.append(' ');
-                i++;
-                while (i < sql.length()) {
-                    char current = sql.charAt(i);
-                    if (current == quote) {
-                        if (i + 1 < sql.length() && sql.charAt(i + 1) == quote) {
-                            out.append(identifier ? quote : ' ');
-                            i += 2;
-                            continue;
-                        }
-                        out.append(' ');
-                        i++;
-                        break;
-                    }
-                    out.append(identifier ? current : ' ');
-                    i++;
-                }
-                continue;
+        return codeOnly(sql, false);
+    }
+
+    private static String codeOnly(String sql, boolean preserveIdentifierQuotes) {
+        char[] chars = sql.toCharArray();
+        var code = new StringBuilder(chars.length);
+        for (int index = 0; index < chars.length;) {
+            char ch = chars[index];
+            char next = index + 1 < chars.length ? chars[index + 1] : 0;
+            int end = switch (ch) {
+                case '\'' -> Parser.parseSingleQuotes(chars, index, true);
+                case '"' -> Parser.parseDoubleQuotes(chars, index);
+                case '$' -> Parser.parseDollarQuotes(chars, index);
+                case '-' -> next == '-' ? Parser.parseLineComment(chars, index) : index;
+                case '/' -> next == '*' ? Parser.parseBlockComment(chars, index) : index;
+                default -> index;
+            };
+            int length = Math.min(chars.length, end + 1) - index;
+            if (ch == '"') {
+                if (preserveIdentifierQuotes) code.append(chars, index, length);
+                else code.append(' ').append(chars, index + 1, Math.max(0, length - 2)).append(' ');
+            } else if (end != index) {
+                code.append(" ".repeat(length));
+            } else {
+                code.append(ch);
             }
-            if (c == '-' && i + 1 < sql.length() && sql.charAt(i + 1) == '-') {
-                while (i < sql.length() && sql.charAt(i) != '\n') {
-                    out.append(' ');
-                    i++;
-                }
-                continue;
-            }
-            if (c == '/' && i + 1 < sql.length() && sql.charAt(i + 1) == '*') {
-                out.append(' ');
-                i += 2;
-                while (i + 1 < sql.length() && !(sql.charAt(i) == '*' && sql.charAt(i + 1) == '/')) {
-                    out.append(' ');
-                    i++;
-                }
-                if (i + 1 < sql.length()) {
-                    out.append(' ');
-                    out.append(' ');
-                    i += 2;
-                }
-                continue;
-            }
-            if (c == '$') {
-                Matcher tag = Pattern.compile("^\\$[A-Za-z_0-9]*\\$").matcher(sql.substring(i));
-                if (tag.find()) {
-                    String dollar = tag.group();
-                    int end = sql.indexOf(dollar, i + dollar.length());
-                    int stop = end < 0 ? sql.length() : end + dollar.length();
-                    for (int position = i; position < stop; position++) out.append(' ');
-                    i = stop;
-                    continue;
-                }
-            }
-            out.append(c);
-            i++;
+            index += length;
         }
-        return out.toString();
+        return code.toString();
     }
 
     private static int countSemicolons(String stripped) {

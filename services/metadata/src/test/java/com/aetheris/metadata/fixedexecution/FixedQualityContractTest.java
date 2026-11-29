@@ -9,7 +9,8 @@ import static com.aetheris.metadata.fixedexecution.FixedJson.*;
 class FixedQualityContractTest {
     @Test void frozenFiveVectorsMatchExactlyAndRemainBoundToTheirSourceFixture()throws Exception{
         byte[] raw;try(var in=getClass().getResourceAsStream("/fixed-quality-generator-v1.json")){assertNotNull(in);raw=in.readAllBytes();}
-        assertEquals("219806b6dc82b955f8ac3c031de413774c28ee5e905f07ce4e07d883bc1e5fca",com.aetheris.security.protocol.BodyHash.sha256(raw));
+        // Pin the repository's LF fixture bytes, as required by .gitattributes.
+        assertEquals("27103d25b676b1baf2b7a5d206e093551a23944664652779d196f0121468f07f",com.aetheris.security.protocol.BodyHash.sha256(raw));
         var n=parse(raw);assertEquals(5,n.get("vectors").size());
         for(var v:n.get("vectors"))assertEquals(v.get("sql").asText(),MetadataQualitySqlGeneratorV1.generate(v.get("targetTable").asText(),v.get("ruleType").asText(),v.get("expression").asText()));
         for(String expression:List.of("load_file('secret') IS NOT NULL","x IN (SELECT x FROM other)","sleep(1)=0","x>0; SELECT 1","x>0 -- comment"))assertThrows(IllegalArgumentException.class,()->MetadataQualitySqlGeneratorV1.generate("business.input","not_null",expression));

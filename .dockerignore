@@ -24,5 +24,6 @@ backups
 **/aws-credentials
 **/runner-token
 .playwright-mcp
+.local-run/
 .aetheris-last-good-release*
 output/

@@ -16,6 +16,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
 
 const ALLOWED_HOME_PATHS = new Set([
   '/learning/overview',
+  '/learning/interview',
   '/workbench/todos',
   '/workbench/recent',
   '/operations/overview'

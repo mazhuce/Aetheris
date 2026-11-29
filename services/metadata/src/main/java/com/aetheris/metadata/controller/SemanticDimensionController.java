@@ -63,8 +63,9 @@ public class SemanticDimensionController {
     }
 
     @GetMapping("/{id}/versions") public List<SemanticVersion> versions(HttpServletRequest request, @PathVariable Long id) {
-        requireAccess(request, id, "view");
-        return service.versions(id);
+        return withAuthorizedAsset(request, id, "view", (asset, username) ->
+                DomainPermissionContext.visibleHistory(request, security, "dimension", id,
+                        asset.getBusinessDomainId(), service.versions(id), this::domainCtx));
     }
 
     @PostMapping public SemanticDimension create(HttpServletRequest request, @Valid @RequestBody SemanticDimension input) {
@@ -75,50 +76,81 @@ public class SemanticDimensionController {
 
     @PutMapping("/{id}") public SemanticDimension update(HttpServletRequest request, @PathVariable Long id,
                                                          @Valid @RequestBody SemanticDimension input) {
-        requireAccess(request, id, "update");
-        return service.update(id, input);
+        security.requireIdentity(request);
+        return service.updateAuthorized(id, input, existing -> {
+            security.require(request, "dimension", id, "update", domainCtx(existing.getBusinessDomainId()));
+            if (!java.util.Objects.equals(existing.getBusinessDomainId(), input.getBusinessDomainId())) {
+                security.require(request, "dimension", null, "create", domainCtx(input.getBusinessDomainId()));
+            }
+            reviewService.withdrawOpen("semantic_dimension", id);
+        });
     }
 
     @PostMapping("/{id}/validate") public Map<String, Object> validate(HttpServletRequest request, @PathVariable Long id) {
-        requireAccess(request, id, "query");
-        return service.validate(id);
+        return withAuthorizedAsset(request, id, "query", (asset, username) ->
+                service.validateAuthorized(asset, table -> DomainPermissionContext.requireTableQuery(request, security, table, this::domainCtx)));
     }
 
     @PostMapping("/{id}/publish") public SemanticDimension publish(HttpServletRequest request, @PathVariable Long id) {
-        String username = requireAccess(request, id, "publish");
-        var dimension = service.require(id);
-        var review = reviewService.requireApproved("semantic_dimension", id, dimension.getVersion());
-        var published = service.publish(id, username);
-        reviewService.markPublished(review.getId());
-        return published;
+        return withAuthorizedAsset(request, id, "publish", (asset, username) -> {
+            requirePublishedDomain(request, id, asset, "publish");
+            var review = reviewService.requireApproved("semantic_dimension", id, asset.getVersion());
+            var published = service.publishAuthorized(asset, username,
+                    table -> DomainPermissionContext.requireTableQuery(request, security, table, this::domainCtx));
+            reviewService.markPublished(review.getId());
+            return published;
+        });
     }
 
     @PostMapping("/{id}/new-version") public SemanticDimension newVersion(HttpServletRequest request, @PathVariable Long id) {
-        requireAccess(request, id, "update");
-        return service.newVersion(id);
+        return withAuthorizedAsset(request, id, "update", (asset, username) -> {
+            reviewService.withdrawOpen("semantic_dimension", id);
+            return service.newVersion(id);
+        });
     }
 
     @PostMapping("/{id}/discard-draft") public SemanticDimension discardDraft(HttpServletRequest request, @PathVariable Long id) {
-        requireAccess(request, id, "update");
-        return service.discardDraft(id);
+        return withAuthorizedAsset(request, id, "update", (asset, username) -> {
+            if (asset.getPublishedVersion() != null && "draft".equals(asset.getStatus())) {
+                var published = service.requirePublished(id);
+                if (!java.util.Objects.equals(asset.getBusinessDomainId(), published.getBusinessDomainId())) {
+                    security.require(request, "dimension", null, "create", domainCtx(published.getBusinessDomainId()));
+                }
+            }
+            reviewService.withdrawOpen("semantic_dimension", id);
+            return service.discardDraft(id);
+        });
     }
 
     @PostMapping("/{id}/deprecate") public SemanticDimension deprecate(HttpServletRequest request, @PathVariable Long id) {
-        requireAccess(request, id, "deprecate");
-        return service.deprecate(id);
+        return withAuthorizedAsset(request, id, "deprecate", (asset, username) -> {
+            requirePublishedDomain(request, id, asset, "deprecate");
+            reviewService.withdrawOpen("semantic_dimension", id);
+            return service.deprecate(id);
+        });
     }
 
     @DeleteMapping("/{id}") public ResponseEntity<Void> delete(HttpServletRequest request, @PathVariable Long id) {
-        requireAccess(request, id, "delete");
-        service.delete(id);
-        return ResponseEntity.noContent().build();
+        return withAuthorizedAsset(request, id, "delete", (asset, username) -> {
+            reviewService.withdrawOpen("semantic_dimension", id);
+            service.delete(id);
+            return ResponseEntity.noContent().build();
+        });
     }
 
-    /** 先取资源归属域（顺带 404），再做资源级判定。 */
-    private String requireAccess(HttpServletRequest request, Long id, String action) {
-        SemanticDimension dimension = service.require(id);
-        return security.require(request, "dimension", id, action,
-                domainCtx(dimension.getBusinessDomainId())).username();
+    private <T> T withAuthorizedAsset(HttpServletRequest request, Long id, String action,
+            java.util.function.BiFunction<SemanticDimension, String, T> operation) {
+        security.requireIdentity(request);
+        return service.withLockedAsset(id, asset -> operation.apply(asset,
+                security.require(request, "dimension", id, action, domainCtx(asset.getBusinessDomainId())).username()));
+    }
+
+    private void requirePublishedDomain(HttpServletRequest request, Long id, SemanticDimension asset, String action) {
+        if (asset.getPublishedVersion() == null || !"draft".equals(asset.getStatus())) return;
+        var published = service.requirePublished(id);
+        if (!java.util.Objects.equals(asset.getBusinessDomainId(), published.getBusinessDomainId())) {
+            security.require(request, "dimension", id, action, domainCtx(published.getBusinessDomainId()));
+        }
     }
 
     private List<SemanticDimension> filteredList(HttpServletRequest request, List<SemanticDimension> dimensions) {

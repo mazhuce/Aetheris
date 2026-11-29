@@ -20,7 +20,7 @@ class AuthIdentityMvcTest {
     MockMvc mvc;
     @BeforeEach void setup() {
         var sessions=new AuthSessionValidator(users);
-        mvc=MockMvcBuilders.standaloneSetup(new SelfPermissionController(decisions))
+        mvc=MockMvcBuilders.standaloneSetup(new SelfPermissionController(decisions, sessions))
                 .setControllerAdvice(new GlobalExceptionHandler()).addInterceptors(new AuthIdentityInterceptor())
                 .addFilters(proof.workload((c,n,e)->true,sessions),proof.direct(sessions)).build();
         AuthUser alice=new AuthUser();alice.setId(42L);alice.setUsername("alice");alice.setStatus("active");alice.setAccessVersion(3L);

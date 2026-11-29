@@ -1,6 +1,7 @@
 package com.aetheris.learning.grading;
 
 import com.aetheris.learning.config.LearningProperties;
+import com.aetheris.learning.sandbox.SandboxDatabaseLock;
 import org.springframework.stereotype.Component;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -16,18 +17,16 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
-/**
- * 在学员沙箱中执行只读查询。连接级只读事务 + 语句超时 + search_path 锁定，
- * 任何写语句都会在数据库侧再次被拒绝（静态守卫是第一道，不是唯一一道）。
- */
+/** Learner SQL runs with narrow privileges inside a transaction that is always rolled back. */
 @Component
 public class SqlSandboxExecutor {
 
-    private static final Pattern SAFE_SCHEMA = Pattern.compile("^sb_u[0-9]{1,18}$");
-    private static final Pattern SAFE_ROLE = Pattern.compile("^[a-z_][a-z0-9_]{0,62}$");
+    private static final Pattern SAFE_SCHEMA = Pattern.compile("^sb_u[1-9][0-9]{0,18}$");
+    private static final String SANDBOX_ROLE = "aetheris_sandbox";
     private static final Pattern SAFE_TABLE = Pattern.compile("^[a-z_][a-z0-9_]{0,62}$");
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final int MAX_ROWS = 5000;
+    private static final int MAX_COLUMNS = 128;
     private static final int MAX_CELL_CHARS = 200;
 
     private final DataSource dataSource;
@@ -42,128 +41,114 @@ public class SqlSandboxExecutor {
         return execute(schema, sql, properties.getGrading().getStatementTimeoutMs());
     }
 
-    /** Medium 档任务使用更长的语句超时，但仍受只读事务与行数上限约束。 */
     public QueryResult execute(String schema, String sql, int statementTimeoutMs) {
-        if (schema == null || !SAFE_SCHEMA.matcher(schema).matches()) {
-            throw new SqlExecutionException("沙箱标识非法", "22023");
-        }
-        if (sql == null || sql.isBlank()) {
-            throw new SqlExecutionException("SQL 为空", "42601");
-        }
-        if (sql.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > properties.getGrading().getMaxSqlBytes()) {
-            throw new SqlExecutionException("SQL 超出允许长度", "54000");
-        }
-        int timeout = statementTimeoutMs > 0 ? statementTimeoutMs : properties.getGrading().getStatementTimeoutMs();
-        long started = System.nanoTime();
-        try (Connection connection = dataSource.getConnection()) {
-            connection.setAutoCommit(false);
-            try {
-                try (Statement setup = connection.createStatement()) {
-                    setup.execute("SET TRANSACTION READ ONLY");
-                    setup.execute("SET LOCAL statement_timeout = " + timeout);
-                    setup.execute("SET LOCAL search_path TO " + schema + ", teach, public");
-                    setup.execute("SET LOCAL ROLE " + sandboxRole());
-                }
-                ensureReadRelations(connection, schema, sql);
-                List<String> columns = new ArrayList<>();
-                List<List<String>> rows = new ArrayList<>();
-                boolean truncated = false;
-                try (Statement statement = connection.createStatement()) {
-                    statement.setMaxRows(MAX_ROWS + 1);
-                    try (ResultSet resultSet = statement.executeQuery(sql)) {
-                        ResultSetMetaData meta = resultSet.getMetaData();
-                        int columnCount = meta.getColumnCount();
-                        for (int i = 1; i <= columnCount; i++) {
-                            columns.add(meta.getColumnLabel(i));
-                        }
-                        while (resultSet.next()) {
-                            if (rows.size() >= MAX_ROWS) {
-                                truncated = true;
-                                break;
-                            }
-                            List<String> row = new ArrayList<>(columnCount);
-                            for (int i = 1; i <= columnCount; i++) {
-                                Object value = resultSet.getObject(i);
-                                row.add(normalize(value));
-                            }
-                            rows.add(row);
-                        }
-                    }
-                }
-                connection.commit();
-                long durationMs = (System.nanoTime() - started) / 1_000_000;
-                return QueryResult.of(columns, rows, durationMs, truncated);
-            } catch (SQLException failure) {
-                rollbackQuietly(connection);
-                throw translate(failure);
-            } finally {
-                restoreAutoCommit(connection);
-            }
-        } catch (SQLException failure) {
-            throw new SqlExecutionException("无法建立沙箱连接", failure.getSQLState());
-        }
+        validateSql(sql, null);
+        return inSandbox(schema, null, statementTimeoutMs, connection -> read(connection, schema, sql));
     }
 
-    /** 写任务：仅在学员 schema 内执行单条写语句，且只能命中任务声明的目标表。 */
-    public int executeUpdate(String schema, String sql, int statementTimeoutMs, String targetTable) {
-        if (schema == null || !SAFE_SCHEMA.matcher(schema).matches()) {
-            throw new SqlExecutionException("沙箱标识非法", "22023");
-        }
+    /** Query the final exercise state before rolling back both the write and the temporary grants. */
+    public QueryResult executeWriteExercise(String schema, String sql, String stateQuery,
+                                            int statementTimeoutMs, String targetTable) {
         if (targetTable == null || !SAFE_TABLE.matcher(targetTable).matches()) {
             throw new SqlExecutionException("写任务目标表未配置", "22023");
         }
+        validateSql(sql, targetTable);
+        validateSql(stateQuery, null);
+        return inSandbox(schema, targetTable, statementTimeoutMs, connection -> {
+            ensureWriteRelations(connection, schema, targetTable, sql);
+            try (var statement = connection.prepareStatement(sql)) {
+                statement.executeUpdate();
+            }
+            return read(connection, schema, stateQuery);
+        });
+    }
+
+    private void validateSql(String sql, String targetTable) {
         if (sql == null || sql.isBlank()) {
             throw new SqlExecutionException("SQL 为空", "42601");
         }
         if (sql.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > properties.getGrading().getMaxSqlBytes()) {
             throw new SqlExecutionException("SQL 超出允许长度", "54000");
         }
-        int timeout = statementTimeoutMs > 0 ? statementTimeoutMs : properties.getGrading().getStatementTimeoutMs();
+        SqlGuard.requireExecutable(sql, targetTable);
+    }
+
+    @FunctionalInterface
+    private interface SandboxWork {
+        QueryResult run(Connection connection) throws SQLException;
+    }
+
+    private QueryResult inSandbox(String schema, String target, int requestedTimeout, SandboxWork work) {
+        if (schema == null || !SAFE_SCHEMA.matcher(schema).matches()) {
+            throw new SqlExecutionException("沙箱标识非法", "22023");
+        }
+        int timeout = Math.clamp(requestedTimeout > 0 ? requestedTimeout : properties.getGrading().getStatementTimeoutMs(),
+                1, 60_000);
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
             try {
                 try (Statement setup = connection.createStatement()) {
                     setup.execute("SET LOCAL statement_timeout = " + timeout);
-                    setup.execute("SET LOCAL search_path TO " + schema);
-                    setup.execute("SET LOCAL ROLE " + sandboxRole());
+                    setup.execute("SET LOCAL lock_timeout = '8s'");
+                    setup.execute("SET LOCAL idle_in_transaction_session_timeout = '70s'");
+                    setup.execute("SET LOCAL work_mem = '8MB'");
+                    setup.execute("SET LOCAL standard_conforming_strings = on");
+                    SandboxDatabaseLock.acquire(connection, schema);
+                    setup.execute("GRANT USAGE ON SCHEMA " + schema + " TO " + SANDBOX_ROLE);
+                    setup.execute("GRANT SELECT ON ALL TABLES IN SCHEMA " + schema + " TO " + SANDBOX_ROLE);
+                    if (target != null) {
+                        setup.execute("GRANT INSERT, UPDATE, DELETE ON " + schema + "." + target + " TO " + SANDBOX_ROLE);
+                    }
+                    setup.execute("SET LOCAL search_path TO pg_catalog, " + schema + ", teach, pg_temp");
+                    setup.execute("SET LOCAL ROLE " + SANDBOX_ROLE);
                 }
-                ensureWriteRelations(connection, schema, targetTable, sql);
-                int updated;
-                try (Statement statement = connection.createStatement()) {
-                    updated = statement.executeUpdate(sql);
-                }
-                connection.commit();
-                return updated;
-            } catch (SQLException failure) {
-                rollbackQuietly(connection);
-                throw translate(failure);
+                return work.run(connection);
             } finally {
-                restoreAutoCommit(connection);
+                rollbackOrDiscard(connection);
             }
         } catch (SQLException failure) {
-            throw new SqlExecutionException("无法建立沙箱连接", failure.getSQLState());
+            throw translate(failure);
         }
     }
 
-    private String sandboxRole() {
-        String role = properties.getSandbox().getDbRole();
-        if (role == null || !SAFE_ROLE.matcher(role).matches()) {
-            throw new SqlExecutionException("沙箱执行角色配置非法", "22023");
+    private QueryResult read(Connection connection, String schema, String sql) throws SQLException {
+        long started = System.nanoTime();
+        ensureReadNode(explainPlan(connection, sql), schema);
+        List<String> columns = new ArrayList<>();
+        List<List<String>> rows = new ArrayList<>();
+        boolean truncated = false;
+        try (var statement = connection.prepareStatement(sql)) {
+            statement.setMaxRows(MAX_ROWS + 1);
+            statement.setFetchSize(100);
+            try (ResultSet results = statement.executeQuery()) {
+                ResultSetMetaData metadata = results.getMetaData();
+                int count = metadata.getColumnCount();
+                if (count > MAX_COLUMNS) throw new SqlExecutionException("查询输出列数超过 " + MAX_COLUMNS, "54000");
+                for (int i = 1; i <= count; i++) columns.add(metadata.getColumnLabel(i));
+                while (results.next()) {
+                    if (rows.size() >= MAX_ROWS) {
+                        truncated = true;
+                        break;
+                    }
+                    var row = new ArrayList<String>(count);
+                    for (int i = 1; i <= count; i++) row.add(normalize(results.getObject(i)));
+                    rows.add(row);
+                }
+            }
         }
-        return role;
+        return QueryResult.of(columns, rows, (System.nanoTime() - started) / 1_000_000, truncated);
     }
 
     /**
      * 读路径同样校验真实执行计划：只允许本沙箱与 teach 教学表，
      * 显式 schema（learning/pg_catalog 等）由数据库角色与计划双重拦截。
      */
-    private void ensureReadRelations(Connection connection, String schema, String sql) throws SQLException {
-        ensureReadNode(explainPlan(connection, sql), schema);
-    }
-
     private void ensureReadNode(JsonNode node, String schema) {
         if (node == null) return;
         if (node.isObject()) {
+            if ("ModifyTable".equals(node.path("Node Type").asText())) {
+                throw new SqlExecutionException("只读任务不允许修改数据", "42501");
+            }
             JsonNode relation = node.get("Relation Name");
             if (relation != null && relation.isTextual()) {
                 JsonNode relationSchema = node.get("Schema");
@@ -216,8 +201,8 @@ public class SqlSandboxExecutor {
     }
 
     private JsonNode explainPlan(Connection connection, String sql) throws SQLException {
-        try (Statement statement = connection.createStatement();
-             ResultSet resultSet = statement.executeQuery("EXPLAIN (VERBOSE, FORMAT JSON, COSTS FALSE) " + sql)) {
+        try (var statement = connection.prepareStatement("EXPLAIN (VERBOSE, FORMAT JSON, COSTS FALSE) " + sql);
+             ResultSet resultSet = statement.executeQuery()) {
             if (!resultSet.next()) {
                 throw new SqlExecutionException("无法解析 SQL 执行计划", "42601");
             }
@@ -226,24 +211,6 @@ public class SqlSandboxExecutor {
             } catch (com.fasterxml.jackson.core.JsonProcessingException malformed) {
                 throw new SqlExecutionException("无法解析 SQL 执行计划", "42601");
             }
-        }
-    }
-
-    /** 将写任务的目标表恢复为教学初始数据；表名由任务定义提供，需通过白名单校验。 */
-    public void resetTable(String schema, String table) {
-        if (schema == null || !SAFE_SCHEMA.matcher(schema).matches()) {
-            throw new SqlExecutionException("沙箱标识非法", "22023");
-        }
-        if (table == null || !table.matches("^[a-z_][a-z0-9_]*$")) {
-            throw new SqlExecutionException("目标表名非法", "22023");
-        }
-        try (Connection connection = dataSource.getConnection()) {
-            try (Statement statement = connection.createStatement()) {
-                statement.execute("DROP TABLE IF EXISTS " + schema + "." + table);
-                statement.execute("CREATE TABLE " + schema + "." + table + " AS TABLE teach." + table);
-            }
-        } catch (SQLException failure) {
-            throw translate(failure);
         }
     }
 
@@ -272,26 +239,29 @@ public class SqlSandboxExecutor {
 
     private static SqlExecutionException translate(SQLException failure) {
         String state = failure.getSQLState();
-        String message = failure.getMessage() == null ? "SQL 执行失败" : failure.getMessage();
-        int newline = message.indexOf('\n');
-        if (newline > 0) message = message.substring(0, newline);
-        if (message.length() > 320) message = message.substring(0, 320);
+        String message = switch (state == null ? "" : state) {
+            case "42501" -> "SQL 引用了当前任务允许范围外的数据或操作";
+            case "42601" -> "SQL 语法错误，请检查查询结构";
+            case "42703" -> "查询引用的列不存在，请检查字段名和别名";
+            case "42P01" -> "查询引用的表不存在，请核对任务数据集";
+            case "57014" -> "SQL 执行超时，请缩小查询范围";
+            case "55P03" -> "沙箱正在使用，请稍后重试";
+            case "3F000" -> "沙箱已失效，请重新开始实训";
+            default -> "SQL 无法在沙箱中执行，请检查类型和表达式";
+        };
         return new SqlExecutionException(message, state);
     }
 
-    private static void rollbackQuietly(Connection connection) {
+    private static void rollbackOrDiscard(Connection connection) throws SQLException {
         try {
             connection.rollback();
-        } catch (SQLException ignored) {
-            // 回滚失败不应覆盖原始执行错误。
-        }
-    }
-
-    private static void restoreAutoCommit(Connection connection) {
-        try {
-            connection.setAutoCommit(true);
-        } catch (SQLException ignored) {
-            // 连接即将归还池，恢复失败由连接池回收处理。
+        } catch (SQLException rollbackFailure) {
+            try {
+                connection.abort(Runnable::run);
+            } catch (SQLException closeFailure) {
+                rollbackFailure.addSuppressed(closeFailure);
+            }
+            throw rollbackFailure;
         }
     }
 

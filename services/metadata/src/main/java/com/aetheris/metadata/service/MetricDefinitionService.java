@@ -2,6 +2,7 @@ package com.aetheris.metadata.service;
 
 import com.aetheris.metadata.dto.MetricQueryRequest;
 import com.aetheris.metadata.dto.SemanticVersion;
+import com.aetheris.metadata.entity.MetadataTable;
 import com.aetheris.metadata.entity.MetricDefinition;
 import com.aetheris.metadata.mapper.MetricDefinitionMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -20,6 +21,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 /** 指标聚合根：定义、校验、查询、发布和不可变版本快照。 */
@@ -163,6 +165,25 @@ public class MetricDefinitionService {
         return metric;
     }
 
+    /** Keep the asset binding stable through authorization and the operation. */
+    @Transactional
+    public <T> T withLockedAsset(Long id, java.util.function.Function<MetricDefinition, T> operation) {
+        if (jdbc.queryForList("SELECT id FROM metadata.metric_definition WHERE id = ? FOR UPDATE", Long.class, id).isEmpty()) {
+            throw new NotFoundException("资源不存在");
+        }
+        return operation.apply(require(id));
+    }
+
+    @Transactional
+    public MetricDefinition updateAuthorized(Long id, MetricDefinition input,
+            java.util.function.Consumer<MetricDefinition> authorize) {
+        return withLockedAsset(id, existing -> {
+            // An omitted domain preserves ownership, as with updateById.
+            if (input.getBusinessDomainId() == null) input.setBusinessDomainId(existing.getBusinessDomainId());
+            authorize.accept(existing);
+            return update(id, input);
+        });
+    }
     @Transactional
     public MetricDefinition update(Long id, MetricDefinition input) {
         MetricDefinition existing = require(id);
@@ -184,8 +205,13 @@ public class MetricDefinitionService {
         return require(id);
     }
 
-    public Map<String, Object> validate(Long id) { return queryService.validate(require(id)); }
-    public Map<String, Object> preview(Long id, MetricQueryRequest request) { return queryService.query(require(id), request); }
+    public Map<String, Object> validateAuthorized(MetricDefinition metric, Consumer<MetadataTable> authorizeTable) {
+        return queryService.validateAuthorized(metric, authorizeTable);
+    }
+    public Map<String, Object> previewAuthorized(MetricDefinition metric, MetricQueryRequest request,
+            Consumer<MetadataTable> authorizeTable) {
+        return queryService.queryAuthorized(metric, request, authorizeTable);
+    }
     public Map<String, Object> query(String code, MetricQueryRequest request) { return queryService.query(requirePublished(code), request); }
     /** Execute the same immutable published snapshot that the caller has authorized. */
     public Map<String,Object> queryPublished(MetricDefinition snapshot,MetricQueryRequest request){
@@ -195,11 +221,12 @@ public class MetricDefinitionService {
     }
 
     @Transactional
-    public MetricDefinition publish(Long id, String username) {
-        MetricDefinition metric = require(id);
+    public MetricDefinition publishAuthorized(MetricDefinition metric, String username,
+            Consumer<MetadataTable> authorizeTable) {
+        Long id = metric.getId();
         requireDraft(metric);
         if (metric.getBusinessDomainId() != null) domainService.requireActive(metric.getBusinessDomainId());
-        queryService.validate(metric);
+        queryService.validateAuthorized(metric, authorizeTable);
         OffsetDateTime now = OffsetDateTime.now();
         metric.setStatus("published");
         metric.setPublishedVersion(metric.getVersion());
@@ -221,10 +248,17 @@ public class MetricDefinitionService {
         if (!List.of("published", "deprecated").contains(metric.getStatus())) {
             throw new IllegalStateException("只有已发布或已废弃指标可以创建新版本");
         }
+        boolean wasDeprecated = "deprecated".equals(metric.getStatus());
         metric.setVersion(metric.getVersion() + 1);
         metric.setStatus("draft");
         metric.setUpdatedAt(OffsetDateTime.now());
-        mapper.updateById(metric);
+        if (wasDeprecated) {
+            metric.setPublishedVersion(null);
+            mapper.update(metric, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<MetricDefinition>()
+                    .eq(MetricDefinition::getId, id).set(MetricDefinition::getPublishedVersion, null));
+        } else {
+            mapper.updateById(metric);
+        }
         return require(id);
     }
 
@@ -235,7 +269,17 @@ public class MetricDefinitionService {
         if (current.getPublishedVersion() == null) throw new IllegalStateException("首个未发布草稿不能回退，可直接删除");
         MetricDefinition published = resolvePublished(current);
         published.setUpdatedAt(OffsetDateTime.now());
-        mapper.updateById(published);
+        mapper.update(published, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<MetricDefinition>()
+                .eq(MetricDefinition::getId, id)
+                .set(published.getBusinessDomainId() == null, MetricDefinition::getBusinessDomainId, null)
+                .set(published.getBusinessDomain() == null, MetricDefinition::getBusinessDomain, null)
+                .set(published.getLogicalModelId() == null, MetricDefinition::getLogicalModelId, null)
+                .set(published.getSourceTableId() == null, MetricDefinition::getSourceTableId, null)
+                .set(published.getMeasureColumn() == null, MetricDefinition::getMeasureColumn, null)
+                .set(published.getTimeColumn() == null, MetricDefinition::getTimeColumn, null)
+                .set(published.getUnit() == null, MetricDefinition::getUnit, null)
+                .set(published.getOwner() == null, MetricDefinition::getOwner, null)
+                .set(published.getDescription() == null, MetricDefinition::getDescription, null));
         return require(id);
     }
 
@@ -246,7 +290,8 @@ public class MetricDefinitionService {
         metric.setStatus("deprecated");
         metric.setPublishedVersion(null);
         metric.setUpdatedAt(OffsetDateTime.now());
-        mapper.updateById(metric);
+        mapper.update(metric, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<MetricDefinition>()
+                .eq(MetricDefinition::getId, id).set(MetricDefinition::getPublishedVersion, null));
         return require(id);
     }
 

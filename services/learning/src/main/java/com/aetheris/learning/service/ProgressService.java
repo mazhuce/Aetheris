@@ -5,9 +5,12 @@ import com.aetheris.learning.repository.LearningRepository;
 import com.aetheris.learning.support.Json;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** 学习进度与凭证：技能雷达来自真实提交，不单独维护一份“看起来很好看”的统计。 */
 @Service
@@ -20,39 +23,38 @@ public class ProgressService {
     }
 
     public LearningModels.ProgressView progress(long uid) {
-        Map<String, LearningRepository.ProgressRow> rows = new java.util.HashMap<>();
-        for (LearningRepository.ProgressRow row : repository.listProgress(uid)) {
-            rows.put(row.skillCode(), row);
-        }
-        List<LearningModels.SkillView> skills = new ArrayList<>();
-        List<LearningRepository.PathRow> paths = repository.listPaths();
-        java.util.Set<String> seen = new java.util.HashSet<>();
-        java.util.Set<String> passedLabs = new java.util.HashSet<>();
-        int total = 0;
-        for (LearningRepository.PathRow path : paths) {
-            var labs = repository.listLabs(path.code());
+        Map<String, List<String>> skillsByLab = repository.allLabSkills();
+        Map<String, LearningRepository.SkillRow> skillRows = new LinkedHashMap<>();
+        Map<String, Set<String>> labsBySkill = new HashMap<>();
+        Map<String, Integer> passedScores = new HashMap<>();
+        Set<String> publishedLabs = new HashSet<>();
+        for (LearningRepository.PathRow path : repository.listPaths()) {
             var attempts = repository.bestAttempts(uid, path.code());
-            Map<String, List<String>> skillsByLab = repository.allLabSkills();
-            total += labs.size();
-            attempts.values().stream().filter(LearningRepository.AttemptRow::passed)
-                    .forEach(attempt -> passedLabs.add(attempt.labCode()));
             for (LearningRepository.SkillRow skill : repository.listSkills(path.code())) {
-                if (!seen.add(skill.code())) continue;
-                List<String> related = labs.stream()
-                        .filter(lab -> skillsByLab.getOrDefault(lab.code(), List.of()).contains(skill.code()))
-                        .map(LearningModels.LabRecord::code).toList();
-                LearningRepository.ProgressRow progress = rows.get(skill.code());
-                int passed = (int) related.stream()
-                        .filter(lab -> attempts.containsKey(lab) && attempts.get(lab).passed()).count();
-                skills.add(new LearningModels.SkillView(skill.code(), skill.title(), skill.level(),
-                        Json.readStringList(skill.knowledgePointsJson()), skill.outcome(), related.size(), passed,
-                        progress == null ? 0 : progress.bestScore()));
+                skillRows.putIfAbsent(skill.code(), skill);
+            }
+            for (LearningModels.LabRecord lab : repository.listLabs(path.code())) {
+                publishedLabs.add(lab.code());
+                for (String skill : skillsByLab.getOrDefault(lab.code(), List.of())) {
+                    labsBySkill.computeIfAbsent(skill, ignored -> new HashSet<>()).add(lab.code());
+                }
+                var attempt = attempts.get(lab.code());
+                if (attempt != null && attempt.passed()) {
+                    passedScores.merge(lab.code(), attempt.bestScore(), Math::max);
+                }
             }
         }
-        int completed = passedLabs.size();
-        int percent = total == 0 ? 0 : Math.min(100, Math.round(completed * 100f / total));
-        int average = (int) Math.round(skills.stream().filter(skill -> skill.bestScore() > 0)
-                .mapToInt(LearningModels.SkillView::bestScore).average().orElse(0));
+        List<LearningModels.SkillView> skills = skillRows.values().stream().map(skill -> {
+            Set<String> related = labsBySkill.getOrDefault(skill.code(), Set.of());
+            var scores = related.stream().filter(passedScores::containsKey).map(passedScores::get).toList();
+            int best = scores.stream().mapToInt(Integer::intValue).max().orElse(0);
+            return new LearningModels.SkillView(skill.code(), skill.title(), skill.level(),
+                    Json.readStringList(skill.knowledgePointsJson()), skill.outcome(), related.size(), scores.size(), best);
+        }).toList();
+        int completed = passedScores.size();
+        int total = publishedLabs.size();
+        int percent = total == 0 ? 0 : Math.round(completed * 100f / total);
+        int average = (int) Math.round(passedScores.values().stream().mapToInt(Integer::intValue).average().orElse(0));
         return new LearningModels.ProgressView(completed, total, percent, average, skills, repository.listCredentials(uid));
     }
 
@@ -70,7 +72,8 @@ public class ProgressService {
         if (labs.isEmpty()) return;
         boolean allPassed = labs.stream().allMatch(lab -> attempts.containsKey(lab.code()) && attempts.get(lab.code()).passed());
         if (!allPassed) return;
-        int average = (int) Math.round(attempts.values().stream().mapToInt(LearningRepository.AttemptRow::bestScore)
+        int average = (int) Math.round(labs.stream().map(lab -> attempts.get(lab.code()))
+                .mapToInt(LearningRepository.AttemptRow::bestScore)
                 .average().orElse(0));
         repository.insertCredential(uid, "PATH_COMPLETION", pathTitle + " 结业证明",
                 Json.write(Map.of("pathCode", pathCode, "labs", labs.size(), "averageScore", average,

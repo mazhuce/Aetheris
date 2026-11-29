@@ -94,6 +94,13 @@ public class MetadataSecurity {
         };
     }
 
+    /** Legacy views without stable resource IDs require an unrestricted grant. */
+    public void requireUnrestricted(HttpServletRequest request, String resourceType, String action) {
+        if (visibilityStrict(request, resourceType, action).mode() != ScopeMode.ALL) {
+            throw new ForbiddenException("此视图需要完整的 " + resourceType + "." + action + " 权限");
+        }
+    }
+
     /** 请求某资源类型读列表时的可见范围（按业务域根资源收敛）。 */
     public Scope visibility(HttpServletRequest request, String resourceType, String action) {
         AetherisIdentity identity = requireIdentity(request);

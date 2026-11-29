@@ -1,14 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Avatar, Button, Dropdown } from 'antd'
-import { DownOutlined, PlusOutlined, RobotOutlined, UserOutlined } from '@ant-design/icons'
+import { DownOutlined, PlusOutlined, UserOutlined } from '@ant-design/icons'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { firstAvailablePath } from '@/constants/navigation'
 import { useNavigation } from '@/contexts/NavigationContext'
 import GlobalSearch from '@/components/GlobalSearch'
 import BrandMark from '@/components/BrandMark'
 import ExpertDrawer from '@/components/ExpertDrawer'
+import { INTERVIEW_PORTRAIT_ASSETS } from '@/components/interviewAssets'
+import '@/styles/expert-teacher.css'
 import { logout } from '@/api/auth'
-import { usePreferences } from '@/contexts/PreferencesContext'
 import { useAuthSession } from '@/hooks/useAuthSession'
 
 /** 构建期回滚开关：VITE_EXPERT_DRAWER=false 时图标恢复为返回首页。 */
@@ -21,31 +22,16 @@ export default function TopNav() {
   const location = useLocation()
   const navigate = useNavigate()
   const session = useAuthSession()
-  const { homePath, reduceMotion } = usePreferences()
-  const { modules, role, findModule } = useNavigation()
+  const { modules, role, workspace, platformModules, findModule } = useNavigation(location.pathname)
   const username = session.status === 'authenticated' ? session.user.username : '用户'
 
   const navRef = useRef<HTMLElement>(null)
   const itemRefs = useRef<(HTMLSpanElement | null)[]>([])
   const [overflowAt, setOverflowAt] = useState(modules.length)
   const [expertOpen, setExpertOpen] = useState(false)
-  // 左上角每 5 秒循环：4 秒展示专家入口，1 秒回到品牌图标并做一次提醒式闪动。
-  const [expertPulse, setExpertPulse] = useState(true)
   useEffect(() => {
-    if (!EXPERT_DRAWER_ENABLED || reduceMotion) return
-    let showLogo: ReturnType<typeof setTimeout> | undefined
-    let restart: ReturnType<typeof setTimeout> | undefined
-    const cycle = () => {
-      setExpertPulse(true)
-      showLogo = setTimeout(() => setExpertPulse(false), 4000)
-      restart = setTimeout(cycle, 5000)
-    }
-    cycle()
-    return () => {
-      if (showLogo) clearTimeout(showLogo)
-      if (restart) clearTimeout(restart)
-    }
-  }, [reduceMotion])
+    setExpertOpen(false)
+  }, [location.pathname, session.generation])
 
   const activeKey = useMemo(() => findModule(location.pathname)?.key, [findModule, location.pathname])
 
@@ -111,25 +97,23 @@ export default function TopNav() {
   return (
     <>
       <header className="topnav">
-      <div className="topnav-brand">
+      <div className={EXPERT_DRAWER_ENABLED ? 'topnav-brand topnav-brand--teacher' : 'topnav-brand'}>
         {EXPERT_DRAWER_ENABLED ? (
           <button
             type="button"
-            className="topnav-logo topnav-logo--expert"
+            className="topnav-logo topnav-logo--expert teacher-entry"
             aria-label="打开平台服务专家"
-            title="打开平台服务专家"
+            title="林序 · 平台服务专家"
             onClick={() => setExpertOpen(true)}
           >
-            {expertPulse
-              ? <span className="topnav-expert-mark" aria-hidden="true"><RobotOutlined /></span>
-              : <BrandMark />}
+            <img className="teacher-entry-portrait" src={`${INTERVIEW_PORTRAIT_ASSETS}portrait.webp`} alt="" />
           </button>
         ) : (
-          <Link to={homePath} className="topnav-logo" aria-label="返回默认首页">
+          <Link to="/" className="topnav-logo" aria-label="返回默认首页">
             <BrandMark />
           </Link>
         )}
-        <Link to={homePath} className="topnav-wordmark" aria-label="返回默认首页">
+        <Link to="/" className="topnav-wordmark" aria-label="返回默认首页">
           <strong>Aetheris</strong>
         </Link>
       </div>
@@ -205,8 +189,10 @@ export default function TopNav() {
         <Dropdown
           menu={{
               items: [
-                { key: 'identity', label: `${username} · ${role === 'admin' ? '管理员' : '只读用户'}`, disabled: true },
+                { key: 'identity', label: `${username} · ${role === 'admin' ? '管理员' : platformModules.length ? '平台用户' : '学习者'}`, disabled: true },
                 { type: 'divider' },
+                ...(workspace === 'platform' ? [{ key: 'learning-workspace', label: '学习工作区' }] : []),
+                ...(workspace === 'learning' && platformModules.length ? [{ key: 'data-workspace', label: '数据工作区' }] : []),
                 { key: 'settings', label: '个人偏好' },
                 { key: 'profile', label: '账户设置' },
                 { type: 'divider' },
@@ -215,7 +201,9 @@ export default function TopNav() {
               onClick: ({ key }) => {
                 if (key === 'settings') navigate('/settings')
                 if (key === 'profile') navigate('/account')
-              if (key === 'logout') handleLogout()
+                if (key === 'learning-workspace') navigate('/learning/overview')
+                if (key === 'data-workspace') navigate('/platform')
+                if (key === 'logout') handleLogout()
             }
           }}
         >

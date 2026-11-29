@@ -35,7 +35,9 @@ class SandboxServiceTest {
         jdbcTemplate = mock(JdbcTemplate.class);
         properties = new LearningProperties();
         properties.getSandbox().setMediumConcurrency(2);
-        service = new SandboxService(repository, jdbcTemplate, properties);
+        var manager = mock(org.springframework.transaction.PlatformTransactionManager.class);
+        when(manager.getTransaction(any())).thenReturn(new org.springframework.transaction.support.SimpleTransactionStatus());
+        service = new SandboxService(repository, jdbcTemplate, properties, manager);
         when(repository.findActiveSandbox(anyLong())).thenReturn(Optional.empty());
         when(repository.findActiveSandbox(7L)).thenReturn(Optional.of(new LearningModels.SandboxRow(
                 1L, 7L, "l6-sla-monitor", "sb_u7", "active", "medium",
@@ -133,5 +135,20 @@ class SandboxServiceTest {
                 "payments", "refunds", "metric_dict", "daily_arrival", "table_asset")) {
             verify(jdbcTemplate).execute(org.mockito.ArgumentMatchers.contains("AS TABLE teach." + table));
         }
+    }
+
+    @Test
+    void cleanupSkipsAnExpiredCandidateAfterItHasBeenReplaced() {
+        Instant now = Instant.now();
+        var expired = new LearningModels.SandboxRow(20L, 18L, "de-l1-01", "sb_u18", "active", "light",
+                now.minusSeconds(60), now.minusSeconds(120), null);
+        var replacement = new LearningModels.SandboxRow(21L, 18L, "de-l1-01", "sb_u18", "active", "light",
+                now.plusSeconds(3600), now, null);
+        when(repository.listExpiredSandboxes(10)).thenReturn(java.util.List.of(expired));
+        when(repository.findActiveSandbox(18L)).thenReturn(Optional.of(replacement));
+
+        assertThat(service.recycleExpired(10)).isZero();
+        verify(repository, org.mockito.Mockito.never()).markSandboxDropped(anyLong());
+        verify(jdbcTemplate, org.mockito.Mockito.never()).execute(org.mockito.ArgumentMatchers.contains("DROP SCHEMA"));
     }
 }

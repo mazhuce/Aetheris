@@ -38,6 +38,14 @@ describe('query history ownership and bounded clearing presentation', () => {
     expect(screen.getByText(/最多展示 200 条/)).toBeInTheDocument()
   })
 
+  it('retains the query record but disables SQL reuse after data source permission changes', async () => {
+    vi.mocked(metadata.listQueryHistory).mockResolvedValue([{ ...own, sqlText: null }])
+    page()
+    expect(await screen.findByText('需要数据源查询权限才能查看 SQL')).toBeInTheDocument()
+    expect(screen.getByText('请求编号：verified-request-7')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '复制查询 7 的 SQL' })).not.toBeInTheDocument()
+  })
+
   it('does not claim all history is cleared when the server reports another batch', async () => {
     vi.mocked(metadata.clearQueryHistory).mockResolvedValue({ deleted: 500, hasMore: true })
     page()

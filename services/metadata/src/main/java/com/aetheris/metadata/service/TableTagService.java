@@ -10,7 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 标签资产服务：标签的分组聚合与增删（打标签的人只能删自己打的标签，admin 除外由 controller 判定）。 */
+/** 标签资产服务：标签的分组聚合与增删，操作权限由 controller 判定。 */
 @Service
 public class TableTagService {
 
@@ -37,16 +37,11 @@ public class TableTagService {
     }
 
     public TableTag add(Long tableId, String tagName, String createdBy) {
-        // 先删后插：唯一约束兜底，重复打标签幂等处理
-        mapper.delete(new LambdaQueryWrapper<TableTag>()
-                .eq(TableTag::getMetadataTableId, tableId)
-                .eq(TableTag::getTagName, tagName));
         TableTag tag = new TableTag();
         tag.setMetadataTableId(tableId);
         tag.setTagName(tagName);
         tag.setCreatedBy(createdBy);
-        mapper.insert(tag);
-        return tag;
+        return mapper.putIfAbsent(tag);
     }
 
     public boolean remove(Long id) {

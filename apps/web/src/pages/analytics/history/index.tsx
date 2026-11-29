@@ -27,6 +27,7 @@ export default function QueryHistoryPage() {
     const controller = new AbortController()
     pending.current = controller
     setLoading(true)
+    setRecords([])
     try {
       const next = await listQueryHistory(status, controller.signal)
       if (current === epoch.current && !controller.signal.aborted) setRecords(next)
@@ -98,10 +99,10 @@ export default function QueryHistoryPage() {
       title: 'SQL 语句',
       dataIndex: 'sqlText',
       key: 'sqlText',
-      render: (value: string, record) => (
+      render: (value: QueryHistoryRecord['sqlText'], record) => (
         <div>
           <Typography.Text code style={{ fontSize: 'var(--font-table)', display: 'block', whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
-            {value.length > 160 ? `${value.slice(0, 160)}…` : value}
+            {value ? (value.length > 160 ? `${value.slice(0, 160)}…` : value) : '需要数据源查询权限才能查看 SQL'}
           </Typography.Text>
           {record.errorMessage && (
             <Typography.Text type="danger" style={{ fontSize: 'var(--font-table)', display: 'block', marginTop: 2 }}>
@@ -139,12 +140,15 @@ export default function QueryHistoryPage() {
       width: 200,
       render: (_, record) => (
         <>
-          <Tooltip title="复制这条 SQL">
-            <Button size="small" type="text" aria-label={`复制查询 ${record.id} 的 SQL`} icon={<CopyOutlined />} onClick={() => void copySql(record.sqlText)} />
-          </Tooltip>
-          <Tooltip title="去即席查询重新执行">
-            <Button size="small" type="link" onClick={() => navigate('/analytics/query')}>去执行</Button>
-          </Tooltip>
+          {record.sqlText && <>
+            <Tooltip title="复制这条 SQL">
+              <Button size="small" type="text" aria-label={`复制查询 ${record.id} 的 SQL`} icon={<CopyOutlined />}
+                onClick={() => { if (record.sqlText) void copySql(record.sqlText) }} />
+            </Tooltip>
+            <Tooltip title="去即席查询重新执行">
+              <Button size="small" type="link" onClick={() => navigate('/analytics/query')}>去执行</Button>
+            </Tooltip>
+          </>}
           <Popconfirm
             title="删除这条历史记录？"
             onConfirm={() => void handleDelete(record.id)}
@@ -161,7 +165,7 @@ export default function QueryHistoryPage() {
   return (
     <div className="query-history-page">
       <PageHeader
-        description="只展示能确认归属的本人查询记录，可复制 SQL 复用；旧版中无法确认归属的记录不在此展示。"
+        description="查看本人查询记录。当前有数据源查询权限时，可以查看和复制 SQL。"
         extra={
           <Button icon={<ReloadOutlined />} onClick={() => void refresh()}>刷新</Button>
         }

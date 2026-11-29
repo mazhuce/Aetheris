@@ -5,13 +5,19 @@ import com.aetheris.learning.model.LearningModels;
 import com.aetheris.learning.repository.LearningRepository;
 import com.aetheris.learning.security.CurrentUser;
 import com.aetheris.learning.service.LearningAdminService;
+import com.aetheris.security.protocol.authorization.AuthProtocolClient;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static org.springframework.http.HttpStatus.FORBIDDEN;
+import static org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE;
 
 /** 内容运营：草稿、审核、发布、MCP 审批与运营分析。 */
 @RestController
@@ -21,12 +27,14 @@ public class LearningAdminController {
     private final LearningRepository repository;
     private final LearningAdminService adminService;
     private final LearningProperties properties;
+    private final ObjectProvider<AuthProtocolClient> authorization;
 
     public LearningAdminController(LearningRepository repository, LearningAdminService adminService,
-                                   LearningProperties properties) {
+                                   LearningProperties properties, ObjectProvider<AuthProtocolClient> authorization) {
         this.repository = repository;
         this.adminService = adminService;
         this.properties = properties;
+        this.authorization = authorization;
     }
 
     public record ReviewRequest(boolean approve, String note) {
@@ -130,8 +138,23 @@ public class LearningAdminController {
     }
 
     private void requireAdmin(CurrentUser user) {
-        if (!properties.getAdminUsers().contains(user.username())) {
-            throw new ResponseStatusException(FORBIDDEN, "需要内容管理员权限");
+        if (!user.hasProof()) {
+            if (properties.isDevMode() && properties.getAdminUsers().contains(user.username())) return;
+            throw new ResponseStatusException(FORBIDDEN, "需要内容运营权限");
         }
+        AuthProtocolClient auth = authorization.getIfAvailable();
+        if (auth == null) throw new ResponseStatusException(SERVICE_UNAVAILABLE, "权限服务暂不可用");
+        var pending = auth.mayManage(user.compactProof());
+        try {
+            if (pending.get(2500, TimeUnit.MILLISECONDS).allowed()) return;
+        } catch (InterruptedException failure) {
+            pending.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new ResponseStatusException(SERVICE_UNAVAILABLE, "权限检查已中断");
+        } catch (ExecutionException | TimeoutException failure) {
+            pending.cancel(true);
+            throw new ResponseStatusException(SERVICE_UNAVAILABLE, "权限服务暂不可用");
+        }
+        throw new ResponseStatusException(FORBIDDEN, "需要内容运营权限");
     }
 }

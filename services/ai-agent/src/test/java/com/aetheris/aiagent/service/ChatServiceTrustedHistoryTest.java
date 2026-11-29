@@ -48,10 +48,35 @@ class ChatServiceTrustedHistoryTest {
         when(store.claim(eq(9L),eq(owner),eq("为什么这条 SQL 报错"),anyLong())).thenReturn(claim);
         when(store.complete(any(),anyString())).thenReturn(true);
         var service=new ChatService(conversations,messages,model);service.setRunStore(store);
-        service.chat(owner,conversation,List.of(new ChatMessageDto("user","为什么这条 SQL 报错")),false,true,"route=/learning/labs/l1-sales");
+        service.chat(owner,conversation,List.of(new ChatMessageDto("user","为什么这条 SQL 报错")),false,true,"route=/learning/labs/l1-sales",null);
         ArgumentCaptor<String> prompt=ArgumentCaptor.forClass(String.class);
         verify(model).chat(any(),prompt.capture());
         assertTrue(prompt.getValue().contains("平台服务专家"));
         assertTrue(prompt.getValue().contains("/learning/labs/l1-sales"));
+    }
+
+    @Test
+    void selectedStudyMaterialIsUserInputAndUsesNoDataTools() {
+        var model = mock(LlmClient.class);
+        var store = mock(ChatRunStore.class);
+        var owner = ChatOwnerFixture.owner("alice");
+        var conversation = new ChatConversation();
+        conversation.setId(10L);
+        var claim = mock(ChatRunStore.Claim.class);
+        when(claim.history()).thenReturn(List.of());
+        when(store.claim(eq(10L), eq(owner), eq("我先核对了输入行数"), anyLong())).thenReturn(claim);
+        when(store.complete(eq(claim), anyString())).thenReturn(true);
+        when(model.chat(any(), anyString())).thenReturn(new LlmReply("请说明如何复查", "fake", 1, 1));
+        var service = new ChatService(mock(ChatConversationService.class), mock(ChatMessageService.class), model);
+        service.setRunStore(store);
+
+        String note = "曾在实训中检查过订单对账";
+        service.chat(owner, conversation, List.of(new ChatMessageDto("user", "我先核对了输入行数")),
+                true, true, "面试练习", note);
+
+        verify(model).chat(argThat(history -> history.getLast().role().equals("user")
+                && history.getLast().content().contains(note)), argThat(prompt -> !prompt.contains(note)));
+        verify(model, never()).chatWithTools(any(), anyString());
+        verify(store).claim(eq(10L), eq(owner), eq("我先核对了输入行数"), anyLong());
     }
 }

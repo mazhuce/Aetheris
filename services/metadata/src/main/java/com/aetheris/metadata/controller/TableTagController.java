@@ -19,14 +19,16 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 标签资产端点：
  * - GET  /api/metadata/table-tags         → 按标签名分组的资产清单（标签 → 表列表）
  * - POST /api/metadata/table-tags         → 给表打标签（幂等，要求表更新权限）
- * - DELETE /api/metadata/table-tags/{id}  → 删除标签关系（本人或表更新权限）
+ * - DELETE /api/metadata/table-tags/{id}  → 删除标签关系（要求当前表更新权限）
  *
- * <p>标签创建者与管理员可删除；表名以快照形式返回，表被删除后标签仍可追溯。
+ * <p>表已删除时，仅全局表查看权限可追溯遗留标签。
  */
 @RestController
 @RequestMapping("/api/metadata/table-tags")
@@ -49,14 +51,21 @@ public class TableTagController {
     /** 标签分组视图：[{ tag, tableCount, tables: [{id, tableId, tableName, createdBy}] }]。 */
     @GetMapping
     public List<Map<String, Object>> groups(HttpServletRequest request) {
-        security.requireIdentity(request);
+        var identity = security.requireIdentity(request);
+        var scope = security.visibilityStrict(request, "table", "view");
+        if (scope.mode() == MetadataSecurity.ScopeMode.IDS && scope.ids().isEmpty()) return List.of();
         List<TableTag> tags = tagService.listAll();
-        Map<Long, String> tableNames = new HashMap<>();
-        for (TableTag tag : tags) {
-            tableNames.computeIfAbsent(tag.getMetadataTableId(), id -> {
-                MetadataTable table = tableService.getById(id);
-                return table != null ? table.getTableName() : "（表已删除）";
-            });
+        if (tags.isEmpty()) return List.of();
+        Set<Long> tableIds = tags.stream().map(TableTag::getMetadataTableId).collect(Collectors.toSet());
+        Map<Long, MetadataTable> tablesById = tableService.listByIds(tableIds).stream()
+                .collect(Collectors.toMap(MetadataTable::getId, table -> table));
+        if (scope.mode() != MetadataSecurity.ScopeMode.ALL) {
+            var permissions = new HashMap<Long, Map<String, String>>();
+            var contextsByDomain = new HashMap<Long, Map<String, String>>();
+            tablesById.forEach((id, table) -> permissions.put(id,
+                    contextsByDomain.computeIfAbsent(table.getBusinessDomainId(), this::domainCtx)));
+            var visible = security.allowedIdsStrict(identity.username(), "table", "view", permissions);
+            tags = tags.stream().filter(tag -> visible.contains(tag.getMetadataTableId())).toList();
         }
         Map<String, List<TableTag>> grouped = tagService.groupByName(tags);
         return grouped.entrySet().stream()
@@ -66,7 +75,8 @@ public class TableTagController {
                         Map<String, Object> item = new HashMap<>();
                         item.put("id", tag.getId());
                         item.put("tableId", tag.getMetadataTableId());
-                        item.put("tableName", tableNames.get(tag.getMetadataTableId()));
+                        MetadataTable table = tablesById.get(tag.getMetadataTableId());
+                        item.put("tableName", table == null ? "（表已删除）" : table.getTableName());
                         item.put("createdBy", tag.getCreatedBy());
                         item.put("createdAt", tag.getCreatedAt());
                         tables.add(item);
@@ -108,19 +118,18 @@ public class TableTagController {
     public ResponseEntity<?> remove(
             HttpServletRequest request,
             @PathVariable Long id) {
+        security.requireIdentity(request);
         TableTag tag = tagService.getById(id);
         if (tag == null) {
             return ResponseEntity.notFound().build();
         }
-        String username = security.requireIdentity(request).username();
-        // 本人可删自己打的标签；其他用户需要表更新权限（admin 经决策引擎全量通过）。
-        if (!username.equals(tag.getCreatedBy())) {
-            MetadataTable table = tableService.getById(tag.getMetadataTableId());
-            Long domainId = table == null ? null : table.getBusinessDomainId();
-            security.require(request, "table", tag.getMetadataTableId(), "update", domainCtx(domainId));
+        MetadataTable table = tableService.getById(tag.getMetadataTableId());
+        if (table == null) {
+            security.requireUnrestricted(request, "table", "update");
+        } else {
+            security.require(request, "table", table.getId(), "update", domainCtx(table.getBusinessDomainId()));
         }
-        tagService.remove(id);
-        return ResponseEntity.noContent().build();
+        return tagService.remove(id) ? ResponseEntity.noContent().build() : ResponseEntity.notFound().build();
     }
 
     private Map<String, String> domainCtx(Long domainId) {

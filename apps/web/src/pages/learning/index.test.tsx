@@ -12,10 +12,10 @@ vi.mock('@/api/learning', () => ({
   getLearningPath: vi.fn()
 }))
 
-function page() {
+function page(tasks = false) {
   return render(
     <MemoryRouter>
-      <AntdApp><LearningCenterPage /></AntdApp>
+      <AntdApp><LearningCenterPage tasks={tasks} /></AntdApp>
     </MemoryRouter>
   )
 }
@@ -109,7 +109,7 @@ describe('learning center request state', () => {
         ]
       }]
     })
-    page()
+    page(true)
 
     expect(await screen.findByText('任务甲（已通过）')).toBeInTheDocument()
     expect(screen.getByText('任务乙（未开始）')).toBeInTheDocument()

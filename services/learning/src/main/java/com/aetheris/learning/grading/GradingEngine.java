@@ -21,8 +21,6 @@ public class GradingEngine {
 
     private final SqlSandboxExecutor executor;
     private final LearningProperties properties;
-    private final java.util.concurrent.ConcurrentHashMap<String, Object> sandboxLocks =
-            new java.util.concurrent.ConcurrentHashMap<>();
 
     public GradingEngine(SqlSandboxExecutor executor, LearningProperties properties) {
         this.executor = executor;
@@ -72,18 +70,16 @@ public class GradingEngine {
                     evidence.put("durationMs", learnerResult.durationMs());
                 }
                 if (!resultPassed) {
-                    hints.add("写任务判分后目标表会重置为教学初始数据；请检查 WHERE 条件与目标值是否覆盖了正确的行。");
+                    hints.add("写入在判分完成后自动回滚。请检查 WHERE 条件与目标值是否覆盖了正确的行。");
                 }
             } else {
                 QueryResult expected;
                 try {
                     expected = executor.execute(sandboxSchema, lab.expectedSql(), timeoutMs);
-                } catch (RuntimeException failure) {
-                    throw new IllegalStateException("教学答案执行失败，请联系管理员：" + failure.getMessage(), failure);
+                } catch (SqlSandboxExecutor.SqlExecutionException failure) {
+                    throw expectedFailure(lab, failure);
                 }
-                if (expected.rowCount() == 0) {
-                    throw new IllegalStateException("标准答案结果为空，教学数据可能缺失，任务暂不可判分：" + lab.code());
-                }
+                requireExpectedResult(expected, lab);
                 try {
                     learnerResult = executor.execute(sandboxSchema, learnerSql, timeoutMs);
                     String learnerChecksum = orderedResult
@@ -133,7 +129,7 @@ public class GradingEngine {
         }
 
         int score = weightedScore(lab, safetyPassed, structurePassed, resultPassed, learnerResult != null);
-        boolean passed = score >= lab.passScore();
+        boolean passed = safetyPassed && resultPassed && (!writeMode || structurePassed) && score >= lab.passScore();
 
         for (LearningModels.RubricItem rubric : lab.rubric()) {
             boolean itemPassed = switch (rubric.key()) {
@@ -175,49 +171,44 @@ public class GradingEngine {
         if (table.isBlank() || stateQuery.isBlank()) {
             throw new IllegalStateException("写任务缺少 targetTable/stateQuery 定义");
         }
-        synchronized (sandboxLocks.computeIfAbsent(schema, key -> new Object())) {
-            QueryResult learner = null;
-            String failureDetail = null;
-            try {
-                executor.executeUpdate(schema, learnerSql, timeoutMs, table);
-                learner = executor.execute(schema, stateQuery, timeoutMs);
-            } catch (SqlSandboxExecutor.SqlExecutionException failure) {
-                failureDetail = "SQL 执行失败：" + failure.getMessage();
-            }
-            QueryResult expected;
-            try {
-                executor.resetTable(schema, table);
-                executor.executeUpdate(schema, lab.expectedSql(), timeoutMs, table);
-                expected = executor.execute(schema, stateQuery, timeoutMs);
-            } catch (RuntimeException failure) {
-                throw new IllegalStateException("教学答案执行失败，请联系管理员：" + failure.getMessage(), failure);
-            } finally {
-                try {
-                    executor.resetTable(schema, table);
-                } catch (RuntimeException cleanup) {
-                    LOG.warn("写任务目标表重置失败 schema={} table={}", schema, table);
-                }
-            }
-            if (expected.rowCount() == 0) {
-                throw new IllegalStateException("标准答案结果为空，教学数据可能缺失，任务暂不可判分：" + lab.code());
-            }
-            if (learner == null) {
-                return new WriteOutcome(null, expected, false, failureDetail);
-            }
-            if (learner.truncated()) {
-                return new WriteOutcome(learner, expected, false, "最终表状态超过 5000 行，请先缩小操作范围。");
-            }
-            if (learner.columns().size() != expected.columns().size()) {
-                return new WriteOutcome(learner, expected, false, "列数不一致：期望 " + expected.columns().size()
-                        + " 列，实际 " + learner.columns().size() + " 列。");
-            }
-            if (!learner.checksum().equals(expected.checksum())) {
-                return new WriteOutcome(learner, expected, false, "最终表状态与标准答案不一致：期望 "
-                        + expected.rowCount() + " 行，实际 " + learner.rowCount()
-                        + " 行。请检查 WHERE 条件与目标值。");
-            }
-            return new WriteOutcome(learner, expected, true, "最终表状态一致：" + learner.rowCount()
-                    + " 行，校验和 " + learner.checksum().substring(0, 12) + "。");
+        QueryResult expected;
+        try {
+            expected = executor.executeWriteExercise(schema, lab.expectedSql(), stateQuery, timeoutMs, table);
+        } catch (SqlSandboxExecutor.SqlExecutionException failure) {
+            throw expectedFailure(lab, failure);
+        }
+        requireExpectedResult(expected, lab);
+        QueryResult learner;
+        try {
+            learner = executor.executeWriteExercise(schema, learnerSql, stateQuery, timeoutMs, table);
+        } catch (SqlSandboxExecutor.SqlExecutionException failure) {
+            return new WriteOutcome(null, expected, false, "SQL 执行失败：" + failure.getMessage());
+        }
+        if (learner.truncated()) {
+            return new WriteOutcome(learner, expected, false, "最终表状态超过 5000 行，请先缩小操作范围。");
+        }
+        if (learner.columns().size() != expected.columns().size()) {
+            return new WriteOutcome(learner, expected, false, "列数不一致：期望 " + expected.columns().size()
+                    + " 列，实际 " + learner.columns().size() + " 列。");
+        }
+        if (!learner.checksum().equals(expected.checksum())) {
+            return new WriteOutcome(learner, expected, false, "最终表状态与标准答案不一致：期望 "
+                    + expected.rowCount() + " 行，实际 " + learner.rowCount()
+                    + " 行。请检查 WHERE 条件与目标值。");
+        }
+        return new WriteOutcome(learner, expected, true, "最终表状态一致：" + learner.rowCount()
+                + " 行，校验和 " + learner.checksum().substring(0, 12) + "。");
+    }
+
+    private static IllegalStateException expectedFailure(LearningModels.LabRecord lab,
+                                                        SqlSandboxExecutor.SqlExecutionException failure) {
+        LOG.warn("教学答案执行失败 lab={} sqlState={}", lab.code(), failure.sqlState());
+        return new IllegalStateException("教学答案执行失败，请联系管理员");
+    }
+
+    private static void requireExpectedResult(QueryResult expected, LearningModels.LabRecord lab) {
+        if (expected.rowCount() == 0 || expected.truncated()) {
+            throw new IllegalStateException("标准答案结果为空或超出判分上限，任务暂不可判分：" + lab.code());
         }
     }
 

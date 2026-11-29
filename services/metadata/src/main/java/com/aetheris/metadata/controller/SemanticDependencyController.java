@@ -8,5 +8,5 @@ import java.util.Map;
 public class SemanticDependencyController {
     private final SemanticDependencyService service; private final MetadataSecurity security;
     public SemanticDependencyController(SemanticDependencyService service,MetadataSecurity security){this.service=service;this.security=security;}
-    @GetMapping public Map<String,Object> graph(HttpServletRequest request){security.requireIdentity(request);return service.graph();}
+    @GetMapping public Map<String,Object> graph(HttpServletRequest request){return service.graph(security.requireIdentity(request).username());}
 }

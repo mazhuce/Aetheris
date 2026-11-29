@@ -7,5 +7,8 @@ import java.util.Optional;
 
 public interface AuthUserService extends IService<AuthUser> {
 
+    /** Serialize account administration in the caller's database transaction, before any reads. */
+    void lockAccountMutations();
+
     Optional<AuthUser> findByUsername(String username);
 }

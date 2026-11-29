@@ -31,8 +31,7 @@ public class TutorService {
 
     /** AI 导师对话：有模型走模型，无模型走规则兜底；对话全文落库，便于教师复盘。 */
     public LearningModels.TutorChatView chat(long uid, String labCode, String message) {
-        LearningModels.LabRecord lab = repository.findLab(labCode)
-                .orElseThrow(() -> new IllegalArgumentException("实验任务不存在：" + labCode));
+        LearningModels.LabRecord lab = publishedLab(labCode);
         if (message == null || message.isBlank()) {
             throw new IllegalArgumentException("请输入问题");
         }
@@ -68,7 +67,18 @@ public class TutorService {
     }
 
     public List<LearningModels.TutorMessageView> history(long uid, String labCode) {
+        publishedLab(labCode);
         return repository.listTutorMessages(uid, labCode, 30);
+    }
+
+    /** 导师入口与学习目录共享发布边界，未发布内容不得通过提示或对话读取。 */
+    private LearningModels.LabRecord publishedLab(String labCode) {
+        LearningModels.LabRecord lab = repository.findLab(labCode)
+                .orElseThrow(() -> new IllegalArgumentException("实验任务不存在：" + labCode));
+        if (!"published".equals(lab.status())) {
+            throw new IllegalArgumentException("实验任务尚未发布：" + labCode);
+        }
+        return lab;
     }
 
     private String systemPrompt(LearningModels.LabRecord lab) {
@@ -130,8 +140,7 @@ public class TutorService {
     }
 
     public LearningModels.HintView hint(long uid, String labCode) {
-        LearningModels.LabRecord lab = repository.findLab(labCode)
-                .orElseThrow(() -> new IllegalArgumentException("实验任务不存在：" + labCode));
+        LearningModels.LabRecord lab = publishedLab(labCode);
         int used = repository.countHints(uid, labCode);
         int max = Math.max(1, properties.getTutor().getMaxHintsPerLab());
         if (used >= max) {

@@ -13,6 +13,11 @@ public record QueryHistoryResponse(Long id, String username, Long datasourceId, 
                 history.getDatasourceName(), history.getSqlText(), history.getStatus(), history.getRowCount(),
                 history.getDurationMs(), message(code), history.getCreatedAt(), history.getRequestId(), code);
     }
+
+    public QueryHistoryResponse withoutSql() {
+        return new QueryHistoryResponse(id, username, datasourceId, datasourceName, null, status,
+                rowCount, durationMs, errorMessage, createdAt, requestId, errorCode);
+    }
     public static String safeCode(String value) {
         if (value == null) return "QUERY_FAILED";
         return switch (value) {

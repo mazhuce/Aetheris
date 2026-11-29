@@ -54,7 +54,9 @@ class AuthV2SecurityConfigurationTest {
         assertTrue(AuthV2SecurityConfiguration.workloadRoutes().resolve("GET","/internal/v2/permissions/version").isEmpty());
         var route=AuthV2SecurityConfiguration.workloadRoutes().resolve("POST","/internal/v2/permissions/may-manage").orElseThrow();
         assertEquals("auth.permission.manage",route.operation());assertEquals(RoutePolicy.UserMode.REQUIRED,route.userMode());
-        assertEquals(7,route.allowedCallers().size());assertFalse(route.allowedCallers().contains("auth"));assertFalse(route.allowedCallers().contains("metadata"));
+        assertEquals(java.util.Set.of("gateway", "system", "serving", "workflow", "quality", "ingestion",
+                "governance", "learning"), route.allowedCallers());
+        assertEquals(java.util.Set.of("learning"), route.userAudiences("learning"));
     }
     @Test void callerResourceAndMutationAclDoesNotGrantAdjacentServices() {
         assertTrue(AuthV2SecurityConfiguration.resourceAllowed("metadata","table","query"));

@@ -125,6 +125,25 @@ public class LogicalModelService {
         return model;
     }
 
+    /** Keep the asset binding stable through authorization and the operation. */
+    @Transactional
+    public <T> T withLockedAsset(Long id, java.util.function.Function<LogicalModel, T> operation) {
+        if (jdbc.queryForList("SELECT id FROM metadata.logical_model WHERE id = ? FOR UPDATE", Long.class, id).isEmpty()) {
+            throw new NotFoundException("资源不存在");
+        }
+        return operation.apply(require(id));
+    }
+
+    @Transactional
+    public LogicalModel updateAuthorized(Long id, LogicalModel input,
+            java.util.function.Consumer<LogicalModel> authorize) {
+        return withLockedAsset(id, existing -> {
+            // An omitted domain preserves ownership, as with updateById.
+            if (input.getBusinessDomainId() == null) input.setBusinessDomainId(existing.getBusinessDomainId());
+            authorize.accept(existing);
+            return update(id, input);
+        });
+    }
     @Transactional
     public LogicalModel update(Long id, LogicalModel input) {
         LogicalModel existing = require(id);
@@ -146,18 +165,20 @@ public class LogicalModelService {
         return require(id);
     }
 
-    public Map<String, Object> validate(Long id) {
-        LogicalModel model = require(id);
-        ModelStats stats = validateReferences(model, true);
+    /** Validate the exact semantic snapshot authorized by the caller. */
+    public Map<String, Object> validateAuthorized(LogicalModel model,
+            java.util.function.Consumer<MetadataTable> authorizeTable) {
+        ModelStats stats = validateReferences(model, true, authorizeTable);
         return Map.of("valid", true, "entities", stats.entities(), "relations", stats.relations(),
                 "message", "模型实体、数据表绑定和关系校验通过");
     }
 
     @Transactional
-    public LogicalModel publish(Long id, String username) {
-        LogicalModel model = require(id);
+    public LogicalModel publishAuthorized(LogicalModel model, String username,
+            java.util.function.Consumer<MetadataTable> authorizeTable) {
+        Long id = model.getId();
         requireDraft(model);
-        validateReferences(model, true);
+        validateReferences(model, true, authorizeTable);
         OffsetDateTime now = OffsetDateTime.now();
         model.setStatus("published");
         model.setPublishedVersion(model.getVersion());
@@ -179,10 +200,17 @@ public class LogicalModelService {
         if (!List.of("published", "deprecated").contains(model.getStatus())) {
             throw new IllegalStateException("只有已发布或已废弃模型可以创建新版本");
         }
+        boolean wasDeprecated = "deprecated".equals(model.getStatus());
         model.setVersion(model.getVersion() + 1);
         model.setStatus("draft");
         model.setUpdatedAt(OffsetDateTime.now());
-        mapper.updateById(model);
+        if (wasDeprecated) {
+            model.setPublishedVersion(null);
+            mapper.update(model, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<LogicalModel>()
+                    .eq(LogicalModel::getId, id).set(LogicalModel::getPublishedVersion, null));
+        } else {
+            mapper.updateById(model);
+        }
         return require(id);
     }
 
@@ -193,7 +221,12 @@ public class LogicalModelService {
         if (current.getPublishedVersion() == null) throw new IllegalStateException("首个未发布草稿不能回退，可直接删除");
         LogicalModel published = resolvePublished(current);
         published.setUpdatedAt(OffsetDateTime.now());
-        mapper.updateById(published);
+        mapper.update(published, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<LogicalModel>()
+                .eq(LogicalModel::getId, id)
+                .set(published.getBusinessDomainId() == null, LogicalModel::getBusinessDomainId, null)
+                .set(published.getBusinessDomain() == null, LogicalModel::getBusinessDomain, null)
+                .set(published.getOwner() == null, LogicalModel::getOwner, null)
+                .set(published.getDescription() == null, LogicalModel::getDescription, null));
         return require(id);
     }
 
@@ -204,7 +237,8 @@ public class LogicalModelService {
         model.setStatus("deprecated");
         model.setPublishedVersion(null);
         model.setUpdatedAt(OffsetDateTime.now());
-        mapper.updateById(model);
+        mapper.update(model, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<LogicalModel>()
+                .eq(LogicalModel::getId, id).set(LogicalModel::getPublishedVersion, null));
         return require(id);
     }
 
@@ -239,6 +273,11 @@ public class LogicalModelService {
     }
 
     private ModelStats validateReferences(LogicalModel model, boolean publishMode) {
+        return validateReferences(model, publishMode, table -> {});
+    }
+
+    private ModelStats validateReferences(LogicalModel model, boolean publishMode,
+            java.util.function.Consumer<MetadataTable> authorizeTable) {
         if (model.getBusinessDomainId() != null) {
             if (publishMode) domainService.requireActive(model.getBusinessDomainId());
             else domainService.require(model.getBusinessDomainId());
@@ -259,6 +298,7 @@ public class LogicalModelService {
             if (!ENTITY_ROLES.contains(role)) throw new IllegalArgumentException("实体角色不支持：" + role);
             if (entity.hasNonNull("tableId")) {
                 MetadataTable table = tableService.getById(entity.get("tableId").asLong());
+                if (table != null) authorizeTable.accept(table);
                 if (table == null || "stale".equals(table.getStatus())) throw new IllegalArgumentException("实体 " + name + " 绑定的数据表不存在或已失效");
             } else if (publishMode && !"conceptual".equals(model.getModelType())) {
                 throw new IllegalArgumentException("关系/维度模型中的实体 " + name + " 必须绑定数据表");

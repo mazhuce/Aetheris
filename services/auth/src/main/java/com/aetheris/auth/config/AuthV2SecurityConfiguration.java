@@ -32,7 +32,7 @@ public class AuthV2SecurityConfiguration {
             "/internal/v2/permissions/may-manage", "auth.permission.manage",
             "/internal/v2/permissions/may-mutate", "auth.permission.mutate",
             "/internal/v2/permissions/version", "auth.permission.version");
-    private static final Set<String> MANAGERS=Set.of("gateway","system","serving","workflow","quality","ingestion","governance");
+    private static final Set<String> MANAGERS=Set.of("gateway","system","serving","workflow","quality","ingestion","governance","learning");
     private static final Set<String> RESOURCE_CALLERS=Set.of("metadata","serving","workflow","quality","ingestion","governance");
 
     public static boolean resourceAllowed(String caller,String resource,String action) {

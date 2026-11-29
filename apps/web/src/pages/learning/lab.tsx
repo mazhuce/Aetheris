@@ -188,7 +188,7 @@ export default function LearningLabPage() {
         description={lab.summary}
         extra={
           <Space>
-            <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/learning')}>返回路径</Button>
+            <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/learning/tasks')}>返回实训任务</Button>
             <Button icon={<ReloadOutlined />} onClick={() => void refresh()}>刷新</Button>
           </Space>
         }
@@ -353,7 +353,7 @@ export default function LearningLabPage() {
                         下一题：{lab.nextLabTitle}
                       </Button>
                     ) : (
-                      <Button type="primary" onClick={() => navigate('/learning')}>返回学习路径</Button>
+                      <Button type="primary" onClick={() => navigate('/learning/tasks')}>返回实训任务</Button>
                     )}
                   </Space>
                 )}

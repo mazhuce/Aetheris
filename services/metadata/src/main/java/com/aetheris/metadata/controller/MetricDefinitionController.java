@@ -62,8 +62,9 @@ public class MetricDefinitionController {
     }
 
     @GetMapping("/{id}/versions") public List<SemanticVersion> versions(HttpServletRequest request, @PathVariable Long id) {
-        requireAccess(request, id, "view");
-        return service.versions(id);
+        return withAuthorizedAsset(request, id, "view", (asset, username) ->
+                DomainPermissionContext.visibleHistory(request, security, "metric", id,
+                        asset.getBusinessDomainId(), service.versions(id), this::domainCtx));
     }
 
     @PostMapping public MetricDefinition create(HttpServletRequest request, @Valid @RequestBody MetricDefinition metric) {
@@ -74,56 +75,94 @@ public class MetricDefinitionController {
 
     @PutMapping("/{id}") public MetricDefinition update(HttpServletRequest request, @PathVariable Long id,
                                                         @Valid @RequestBody MetricDefinition metric) {
-        requireAccess(request, id, "update");
-        return service.update(id, metric);
+        security.requireIdentity(request);
+        return service.updateAuthorized(id, metric, existing -> {
+            security.require(request, "metric", id, "update", domainCtx(existing.getBusinessDomainId()));
+            if (!java.util.Objects.equals(existing.getBusinessDomainId(), metric.getBusinessDomainId())) {
+                security.require(request, "metric", null, "create", domainCtx(metric.getBusinessDomainId()));
+            }
+            reviewService.withdrawOpen("metric_definition", id);
+        });
     }
 
     @PostMapping("/{id}/validate") public Map<String, Object> validate(HttpServletRequest request, @PathVariable Long id) {
-        requireAccess(request, id, "query");
-        return service.validate(id);
+        return service.validateAuthorized(requireQueryAsset(request, id),
+                table -> DomainPermissionContext.requireTableQuery(request, security, table, this::domainCtx));
     }
 
     @PostMapping("/{id}/preview") public Map<String, Object> preview(HttpServletRequest request, @PathVariable Long id,
             @Valid @RequestBody(required = false) MetricQueryRequest queryRequest) {
-        requireAccess(request, id, "query");
-        return service.preview(id, queryRequest);
+        return service.previewAuthorized(requireQueryAsset(request, id), queryRequest,
+                table -> DomainPermissionContext.requireTableQuery(request, security, table, this::domainCtx));
     }
 
     @PostMapping("/{id}/publish") public MetricDefinition publish(HttpServletRequest request, @PathVariable Long id) {
-        String username = requireAccess(request, id, "publish");
-        var metric = service.require(id);
-        var review = reviewService.requireApproved("metric_definition", id, metric.getVersion());
-        var published = service.publish(id, username);
-        reviewService.markPublished(review.getId());
-        return published;
+        return withAuthorizedAsset(request, id, "publish", (asset, username) -> {
+            requirePublishedDomain(request, id, asset, "publish");
+            var review = reviewService.requireApproved("metric_definition", id, asset.getVersion());
+            var published = service.publishAuthorized(asset, username,
+                    table -> DomainPermissionContext.requireTableQuery(request, security, table, this::domainCtx));
+            reviewService.markPublished(review.getId());
+            return published;
+        });
     }
 
     @PostMapping("/{id}/new-version") public MetricDefinition newVersion(HttpServletRequest request, @PathVariable Long id) {
-        requireAccess(request, id, "update");
-        return service.newVersion(id);
+        return withAuthorizedAsset(request, id, "update", (asset, username) -> {
+            reviewService.withdrawOpen("metric_definition", id);
+            return service.newVersion(id);
+        });
     }
 
     @PostMapping("/{id}/discard-draft") public MetricDefinition discardDraft(HttpServletRequest request, @PathVariable Long id) {
-        requireAccess(request, id, "update");
-        return service.discardDraft(id);
+        return withAuthorizedAsset(request, id, "update", (asset, username) -> {
+            if (asset.getPublishedVersion() != null && "draft".equals(asset.getStatus())) {
+                var published = service.requirePublished(asset.getMetricCode());
+                if (!java.util.Objects.equals(asset.getBusinessDomainId(), published.getBusinessDomainId())) {
+                    security.require(request, "metric", null, "create", domainCtx(published.getBusinessDomainId()));
+                }
+            }
+            reviewService.withdrawOpen("metric_definition", id);
+            return service.discardDraft(id);
+        });
     }
 
     @PostMapping("/{id}/deprecate") public MetricDefinition deprecate(HttpServletRequest request, @PathVariable Long id) {
-        requireAccess(request, id, "deprecate");
-        return service.deprecate(id);
+        return withAuthorizedAsset(request, id, "deprecate", (asset, username) -> {
+            requirePublishedDomain(request, id, asset, "deprecate");
+            reviewService.withdrawOpen("metric_definition", id);
+            return service.deprecate(id);
+        });
     }
 
     @DeleteMapping("/{id}") public ResponseEntity<Void> delete(HttpServletRequest request, @PathVariable Long id) {
-        requireAccess(request, id, "delete");
-        service.remove(id);
-        return ResponseEntity.noContent().build();
+        return withAuthorizedAsset(request, id, "delete", (asset, username) -> {
+            reviewService.withdrawOpen("metric_definition", id);
+            service.remove(id);
+            return ResponseEntity.noContent().build();
+        });
     }
 
-    /** 先取资源归属域（顺带 404），再做资源级判定。 */
-    private String requireAccess(HttpServletRequest request, Long id, String action) {
+    private <T> T withAuthorizedAsset(HttpServletRequest request, Long id, String action,
+            java.util.function.BiFunction<MetricDefinition, String, T> operation) {
+        security.requireIdentity(request);
+        return service.withLockedAsset(id, asset -> operation.apply(asset,
+                security.require(request, "metric", id, action, domainCtx(asset.getBusinessDomainId())).username()));
+    }
+
+    private void requirePublishedDomain(HttpServletRequest request, Long id, MetricDefinition asset, String action) {
+        if (asset.getPublishedVersion() == null || !"draft".equals(asset.getStatus())) return;
+        var published = service.requirePublished(asset.getMetricCode());
+        if (!java.util.Objects.equals(asset.getBusinessDomainId(), published.getBusinessDomainId())) {
+            security.require(request, "metric", id, action, domainCtx(published.getBusinessDomainId()));
+        }
+    }
+
+    private MetricDefinition requireQueryAsset(HttpServletRequest request, Long id) {
+        security.requireIdentity(request);
         MetricDefinition metric = service.require(id);
-        return security.require(request, "metric", id, action,
-                domainCtx(metric.getBusinessDomainId())).username();
+        security.require(request, "metric", id, "query", domainCtx(metric.getBusinessDomainId()));
+        return metric;
     }
 
     private List<MetricDefinition> filteredList(HttpServletRequest request, String keyword,String status,

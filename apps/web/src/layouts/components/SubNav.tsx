@@ -5,7 +5,7 @@ import { prefetchRoute } from '@/router/prefetch'
 /** 当前模块的二级导航（横向 Tab 风格）。 */
 export default function SubNav() {
   const location = useLocation()
-  const { findChild } = useNavigation()
+  const { findChild } = useNavigation(location.pathname)
   const matched = findChild(location.pathname)
   if (!matched) return null
 
@@ -22,6 +22,7 @@ export default function SubNav() {
               onMouseEnter={() => prefetchRoute(item.path)}
               onFocus={() => prefetchRoute(item.path)}
               className={`subnav-item${item.key === child.key ? ' active' : ''}`}
+              aria-current={item.key === child.key ? 'page' : undefined}
             >
               {item.label}
             </Link>

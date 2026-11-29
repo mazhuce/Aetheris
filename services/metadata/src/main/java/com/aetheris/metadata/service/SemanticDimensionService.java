@@ -114,6 +114,25 @@ public class SemanticDimensionService {
         return dimension;
     }
 
+    /** Keep the asset binding stable through authorization and the operation. */
+    @Transactional
+    public <T> T withLockedAsset(Long id, java.util.function.Function<SemanticDimension, T> operation) {
+        if (jdbc.queryForList("SELECT id FROM metadata.semantic_dimension WHERE id = ? FOR UPDATE", Long.class, id).isEmpty()) {
+            throw new NotFoundException("资源不存在");
+        }
+        return operation.apply(require(id));
+    }
+
+    @Transactional
+    public SemanticDimension updateAuthorized(Long id, SemanticDimension input,
+            java.util.function.Consumer<SemanticDimension> authorize) {
+        return withLockedAsset(id, existing -> {
+            // An omitted domain preserves ownership, as with updateById.
+            if (input.getBusinessDomainId() == null) input.setBusinessDomainId(existing.getBusinessDomainId());
+            authorize.accept(existing);
+            return update(id, input);
+        });
+    }
     @Transactional
     public SemanticDimension update(Long id, SemanticDimension input) {
         SemanticDimension existing = require(id);
@@ -136,10 +155,11 @@ public class SemanticDimensionService {
     }
 
     @Transactional
-    public SemanticDimension publish(Long id, String username) {
-        SemanticDimension dimension = require(id);
+    public SemanticDimension publishAuthorized(SemanticDimension dimension, String username,
+            java.util.function.Consumer<MetadataTable> authorizeTable) {
+        Long id = dimension.getId();
         requireDraft(dimension);
-        validateReferences(dimension, true);
+        validateReferences(dimension, true, authorizeTable);
         OffsetDateTime now = OffsetDateTime.now();
         dimension.setStatus("published");
         dimension.setPublishedVersion(dimension.getVersion());
@@ -161,10 +181,17 @@ public class SemanticDimensionService {
         if (!List.of("published", "deprecated").contains(dimension.getStatus())) {
             throw new IllegalStateException("只有已发布或已废弃维度可以创建新版本");
         }
+        boolean wasDeprecated = "deprecated".equals(dimension.getStatus());
         dimension.setVersion(dimension.getVersion() + 1);
         dimension.setStatus("draft");
         dimension.setUpdatedAt(OffsetDateTime.now());
-        mapper.updateById(dimension);
+        if (wasDeprecated) {
+            dimension.setPublishedVersion(null);
+            mapper.update(dimension, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SemanticDimension>()
+                    .eq(SemanticDimension::getId, id).set(SemanticDimension::getPublishedVersion, null));
+        } else {
+            mapper.updateById(dimension);
+        }
         return require(id);
     }
 
@@ -175,7 +202,12 @@ public class SemanticDimensionService {
         if (current.getPublishedVersion() == null) throw new IllegalStateException("首个未发布草稿不能回退，可直接删除");
         SemanticDimension published = resolvePublished(current);
         published.setUpdatedAt(OffsetDateTime.now());
-        mapper.updateById(published);
+        mapper.update(published, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SemanticDimension>()
+                .eq(SemanticDimension::getId, id)
+                .set(published.getBusinessDomainId() == null, SemanticDimension::getBusinessDomainId, null)
+                .set(published.getMetadataTableId() == null, SemanticDimension::getMetadataTableId, null)
+                .set(published.getOwner() == null, SemanticDimension::getOwner, null)
+                .set(published.getDescription() == null, SemanticDimension::getDescription, null));
         return require(id);
     }
 
@@ -188,7 +220,8 @@ public class SemanticDimensionService {
         dimension.setStatus("deprecated");
         dimension.setPublishedVersion(null);
         dimension.setUpdatedAt(OffsetDateTime.now());
-        mapper.updateById(dimension);
+        mapper.update(dimension, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SemanticDimension>()
+                .eq(SemanticDimension::getId, id).set(SemanticDimension::getPublishedVersion, null));
         return require(id);
     }
 
@@ -214,19 +247,25 @@ public class SemanticDimensionService {
                 """, this::mapVersion, id);
     }
 
-    /** 发布时强校验真实字段；草稿保存只校验稳定引用，避免离线数据源阻断编辑。 */
-    public Map<String, Object> validate(Long id) {
-        SemanticDimension dimension = require(id);
-        validateReferences(dimension, true);
+    /** Validate the exact semantic snapshot authorized by the caller. */
+    public Map<String, Object> validateAuthorized(SemanticDimension dimension,
+            java.util.function.Consumer<MetadataTable> authorizeTable) {
+        validateReferences(dimension, true, authorizeTable);
         return Map.of("valid", true, "message", "维度绑定和真实字段校验通过");
     }
 
     private void validateReferences(SemanticDimension dimension, boolean liveColumnCheck) {
+        validateReferences(dimension, liveColumnCheck, table -> {});
+    }
+
+    private void validateReferences(SemanticDimension dimension, boolean liveColumnCheck,
+            java.util.function.Consumer<MetadataTable> authorizeTable) {
         if (dimension.getBusinessDomainId() != null) {
             if (liveColumnCheck) domainService.requireActive(dimension.getBusinessDomainId());
             else domainService.require(dimension.getBusinessDomainId());
         }
         MetadataTable table = tableService.getById(dimension.getMetadataTableId());
+        if (table != null) authorizeTable.accept(table);
         if (table == null || "stale".equals(table.getStatus())) throw new IllegalArgumentException("绑定的数据表不存在或已失效");
         if (!liveColumnCheck) return;
         DataSource source = table.getDatasourceId() == null ? null : dataSourceService.getById(table.getDatasourceId());

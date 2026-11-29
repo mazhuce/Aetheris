@@ -13,8 +13,8 @@ import java.util.Map;
 public class FieldLineageController {
     private final FieldLineageService service; private final MetadataSecurity security;
     public FieldLineageController(FieldLineageService service, MetadataSecurity security){this.service=service;this.security=security;}
-    @GetMapping public List<LineageFieldRelation> list(HttpServletRequest request,@RequestParam(required=false)String table,@RequestParam(required=false)String column){security.requireIdentity(request);return service.list(table,column);}
-    @GetMapping("/impact") public List<LineageFieldRelation> impact(HttpServletRequest request,@RequestParam String table,@RequestParam String column){security.requireIdentity(request);return service.impact(table,column);}
+    @GetMapping public List<LineageFieldRelation> list(HttpServletRequest request,@RequestParam(required=false)String table,@RequestParam(required=false)String column){security.requireUnrestricted(request,"table","view");return service.list(table,column);}
+    @GetMapping("/impact") public List<LineageFieldRelation> impact(HttpServletRequest request,@RequestParam String table,@RequestParam String column){security.requireUnrestricted(request,"table","view");return service.impact(table,column);}
     @PostMapping public LineageFieldRelation create(HttpServletRequest request,@Valid @RequestBody LineageFieldRelation relation){String user=security.require(request,"table",null,"update",Map.of()).username();return service.save(relation,user);}
     @PutMapping("/{id}") public LineageFieldRelation update(HttpServletRequest request,@PathVariable Long id,@RequestBody LineageFieldRelation relation){security.require(request,"table",null,"update",Map.of());return service.update(id,relation);}
     @DeleteMapping("/{id}") public ResponseEntity<Void> delete(HttpServletRequest request,@PathVariable Long id){security.require(request,"table",null,"update",Map.of());service.delete(id);return ResponseEntity.noContent().build();}

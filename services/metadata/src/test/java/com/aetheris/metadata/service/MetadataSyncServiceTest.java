@@ -6,6 +6,7 @@ import com.aetheris.metadata.dto.DataSourceTableDto;
 import com.aetheris.metadata.dto.MetadataSyncResult;
 import com.aetheris.metadata.entity.DataSource;
 import com.aetheris.metadata.entity.MetadataTable;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -61,7 +62,7 @@ class MetadataSyncServiceTest {
                 new MetadataSyncService(jdbcService, tableService).sync(dataSource(), "public");
 
         verify(tableService, never()).save(any(MetadataTable.class));
-        verify(tableService, never()).updateById(any());
+        verify(tableService, never()).update(any(MetadataTable.class), any());
         assertEquals(1, result.skipped());
         assertEquals("人工维护的说明", manual.getTableComment());
     }
@@ -73,11 +74,12 @@ class MetadataSyncServiceTest {
         when(jdbcService.listTables(any(), anyString())).thenReturn(List.of());
         MetadataTable dropped = existing("public", "legacy_orders", "auto");
         when(tableService.list(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class))).thenReturn(List.of(dropped));
+        when(tableService.update(any(MetadataTable.class), any())).thenReturn(true);
 
         MetadataSyncResult result =
                 new MetadataSyncService(jdbcService, tableService).sync(dataSource(), "public");
 
-        assertEquals("stale", dropped.getStatus());
+        assertEquals("stale", updateOf(tableService).getStatus());
         assertEquals(1, result.removed());
     }
 
@@ -90,12 +92,17 @@ class MetadataSyncServiceTest {
         when(jdbcService.listColumns(any(), anyString(), anyString())).thenReturn(List.of());
         MetadataTable current = existing("public", "orders", "auto");
         current.setTableComment("已补充的说明");
+        current.setBusinessDomainId(9L);
         when(tableService.list(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class))).thenReturn(List.of(current));
+        when(tableService.update(any(MetadataTable.class), any())).thenReturn(true);
 
         MetadataSyncResult result =
                 new MetadataSyncService(jdbcService, tableService).sync(dataSource(), "public");
 
         assertEquals("已补充的说明", current.getTableComment());
+        MetadataTable change = updateOf(tableService);
+        assertNull(change.getTableComment());
+        assertNull(change.getBusinessDomainId());
         assertEquals(1, result.updated());
     }
 
@@ -115,6 +122,55 @@ class MetadataSyncServiceTest {
         assertEquals(0, result.removed());
         assertEquals("active", current.getStatus());
         assertEquals(1, result.failures().size());
+    }
+
+    @Test
+    void partialScanPreservesUnscannedSchemasAndTablesOfSameNamedSource() {
+        JdbcService jdbcService = mock(JdbcService.class);
+        MetadataTableService tableService = mock(MetadataTableService.class);
+        when(jdbcService.listTables(any(), anyString())).thenReturn(List.of());
+        MetadataTable outsideScan = existing("reporting", "orders", "auto");
+        MetadataTable otherSource = existing("public", "inventory", "auto");
+        otherSource.setDatasourceId(2L);
+        when(tableService.list(any(Wrapper.class))).thenReturn(List.of(outsideScan, otherSource));
+
+        MetadataSyncResult result = new MetadataSyncService(jdbcService, tableService).sync(dataSource(), "public");
+
+        assertEquals(0, result.removed());
+        verify(tableService, never()).update(any(MetadataTable.class), any());
+    }
+
+    @Test
+    void matchingNameDoesNotTransferAnExistingTableToAnotherDatasource() {
+        JdbcService jdbcService = mock(JdbcService.class);
+        MetadataTableService tableService = mock(MetadataTableService.class);
+        when(jdbcService.listTables(any(), anyString()))
+                .thenReturn(List.of(new DataSourceTableDto("inventory", "TABLE", null)));
+        MetadataTable otherSource = existing("public", "inventory", "auto");
+        otherSource.setDatasourceId(2L);
+        when(tableService.list(any(Wrapper.class))).thenReturn(List.of(otherSource));
+
+        MetadataSyncResult result = new MetadataSyncService(jdbcService, tableService).sync(dataSource(), "public");
+
+        assertEquals(1, result.skipped());
+        assertEquals(1, result.failures().size());
+        verify(tableService, never()).save(any(MetadataTable.class));
+        verify(tableService, never()).update(any(MetadataTable.class), any());
+    }
+
+    @Test
+    void bindingChangedDuringScanDoesNotCountAsAnUpdate() {
+        JdbcService jdbcService = mock(JdbcService.class);
+        MetadataTableService tableService = mock(MetadataTableService.class);
+        when(jdbcService.listTables(any(), anyString()))
+                .thenReturn(List.of(new DataSourceTableDto("orders", "TABLE", null)));
+        when(tableService.list(any(Wrapper.class))).thenReturn(List.of(existing("public", "orders", "auto")));
+        when(tableService.update(any(MetadataTable.class), any())).thenReturn(false);
+
+        MetadataSyncResult result = new MetadataSyncService(jdbcService, tableService).sync(dataSource(), "public");
+
+        assertEquals(0, result.updated());
+        assertEquals(1, result.skipped());
     }
 
     @Test
@@ -168,8 +224,7 @@ class MetadataSyncServiceTest {
 
         new MetadataSyncService(jdbcService, tableService).sync(dataSource(), "ods");
 
-        assertEquals("dim", current.getLayer());
-        assertEquals("manual", current.getLayerSource());
+        assertNull(updateOf(tableService).getLayer());
     }
 
     @Test
@@ -187,7 +242,13 @@ class MetadataSyncServiceTest {
 
         new MetadataSyncService(jdbcService, tableService).sync(dataSource(), "ads");
 
-        assertEquals("ads", current.getLayer());
+        assertEquals("ads", updateOf(tableService).getLayer());
+    }
+
+    private MetadataTable updateOf(MetadataTableService service) {
+        ArgumentCaptor<MetadataTable> capture = ArgumentCaptor.forClass(MetadataTable.class);
+        verify(service).update(capture.capture(), any());
+        return capture.getValue();
     }
 
     private DataSource dataSource() {
@@ -201,6 +262,7 @@ class MetadataSyncServiceTest {
     private MetadataTable existing(String schema, String table, String source) {
         MetadataTable record = new MetadataTable();
         record.setId(10L);
+        record.setDatasourceId(1L);
         record.setDatasourceName("Aetheris PostgreSQL");
         record.setSchemaName(schema);
         record.setTableName(table);

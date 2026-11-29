@@ -39,8 +39,11 @@ export function listMessages(conversationId: number): Promise<ChatMessage[]> {
 export interface ChatSendOptions {
   /** 固定「平台服务专家」人格；后端使用专用系统提示。 */
   expert?: boolean
+  interview?: boolean
   /** 当前页面/任务上下文，最多 600 字符，由后端附加到系统提示。 */
   context?: string
+  /** 用户主动选中的个人资料，仅随当前一轮的用户输入发送。 */
+  studyMaterial?: string
 }
 
 export function sendChat(
@@ -58,8 +61,9 @@ export function sendChat(
         conversationId,
         messages,
         dataMode,
-        mode: options?.expert ? 'expert' : undefined,
-        context: options?.context
+        mode: options?.interview ? 'interview' : options?.expert ? 'expert' : undefined,
+        context: options?.context,
+        studyMaterial: options?.studyMaterial
       },
       { timeout: dataMode ? 300000 : 70000 }
     )

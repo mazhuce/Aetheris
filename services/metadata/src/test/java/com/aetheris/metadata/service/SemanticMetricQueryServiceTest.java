@@ -6,6 +6,7 @@ import com.aetheris.metadata.entity.DataSource;
 import com.aetheris.metadata.entity.MetadataTable;
 import com.aetheris.metadata.entity.MetricDefinition;
 import com.aetheris.metadata.entity.SemanticDimension;
+import com.aetheris.metadata.security.MetadataSecurity;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,7 @@ import org.mockito.ArgumentCaptor;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -21,7 +23,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class SemanticMetricQueryServiceTest {
@@ -90,7 +95,7 @@ class SemanticMetricQueryServiceTest {
         metric.setFiltersJson("[{\"column\":\"not_a_column\",\"operator\":\"eq\",\"value\":1}]");
 
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-                () -> service.validate(metric));
+                () -> service.validateAuthorized(metric, ignored -> {}));
 
         assertTrue(error.getMessage().contains("在来源表中不存在"));
         verify(jdbcService, never()).query(any(), anyString());
@@ -101,9 +106,37 @@ class SemanticMetricQueryServiceTest {
         region.setMetadataTableId(99L);
 
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-                () -> service.validate(metric()));
+                () -> service.validateAuthorized(metric(), ignored -> {}));
 
         assertTrue(error.getMessage().contains("维度与指标来源表不一致"));
+    }
+
+    @Test
+    void deniedDraftSourceStopsBeforeDatasourceLookupOrJdbc() {
+        @SuppressWarnings("unchecked")
+        Consumer<MetadataTable> authorizeTable = mock(Consumer.class);
+        doThrow(new MetadataSecurity.ForbiddenException("source not authorized")).when(authorizeTable).accept(table);
+
+        assertThrows(MetadataSecurity.ForbiddenException.class, () -> service.validateAuthorized(metric(), authorizeTable));
+        assertThrows(MetadataSecurity.ForbiddenException.class, () -> service.queryAuthorized(metric(), null, authorizeTable));
+        verifyNoInteractions(dataSourceService, jdbcService);
+    }
+
+    @Test
+    void draftQueryUsesTheSameTableAndDatasourceAfterAuthorization() {
+        @SuppressWarnings("unchecked")
+        Consumer<MetadataTable> authorizeTable = mock(Consumer.class);
+        when(jdbcService.query(any(DataSource.class), anyString())).thenReturn(Map.of("rows", List.of()));
+
+        service.queryAuthorized(metric(), null, authorizeTable);
+
+        var order = inOrder(tableService, authorizeTable, dataSourceService, jdbcService);
+        order.verify(tableService).getById(10L);
+        order.verify(authorizeTable).accept(table);
+        order.verify(dataSourceService).getById(3L);
+        order.verify(jdbcService).listColumns(source, "sales", "orders");
+        order.verify(jdbcService).query(org.mockito.ArgumentMatchers.same(source), anyString());
+        order.verifyNoMoreInteractions();
     }
 
     private MetricDefinition metric() {

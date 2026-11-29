@@ -68,6 +68,7 @@ public class InternalV2Controller {
         CheckBody body=read(raw,CheckBody.class); var subject=subject(request);
         resource(request,body.resourceType(),body.action());
         var decision=decisions.check(subject.proof().username(),body.resourceType(),body.resourceId(),body.action(),ctx(body.ctx()));
+        sessions.requireCurrent(subject.proof());
         denied(subject,body.resourceType(),body.resourceId()==null?null:body.resourceId().toString(),body.action(),decision);
         return new PermissionCheckResponse(decision.allowed(),decision.reason());
     }
@@ -76,6 +77,7 @@ public class InternalV2Controller {
         VisibilityBody body=read(raw,VisibilityBody.class); var user=subject(request);
         resource(request,body.resourceType(),body.action());
         var result=decisions.visibility(user.proof().username(),body.resourceType(),body.action());
+        sessions.requireCurrent(user.proof());
         return new VisibilityResponse(result.mode().name(),result.ids());
     }
     @PostMapping("/permissions/check-batch")
@@ -86,11 +88,14 @@ public class InternalV2Controller {
         for(var item:body.items()) {
             if(items.putIfAbsent(item.resourceId(),ctx(item.ctx()))!=null) throw new IllegalArgumentException("Duplicate resource ID");
         }
-        return new BatchPermissionCheckResponse(new ArrayList<>(decisions.allowedIds(user.proof().username(),body.resourceType(),body.action(),items)));
+        var allowed=decisions.allowedIds(user.proof().username(),body.resourceType(),body.action(),items);
+        sessions.requireCurrent(user.proof());
+        return new BatchPermissionCheckResponse(new ArrayList<>(allowed));
     }
     @PostMapping("/permissions/may-manage")
     public PermissionCheckResponse manage(@RequestBody byte[] raw,HttpServletRequest request) {
         read(raw,EmptyBody.class); var user=subject(request); var result=decisions.mayManage(user.proof().username());
+        sessions.requireCurrent(user.proof());
         denied(user,"service","manage","admin",result); return new PermissionCheckResponse(result.allowed(),result.reason());
     }
     @PostMapping("/permissions/may-mutate")
@@ -98,6 +103,7 @@ public class InternalV2Controller {
         MutateBody body=read(raw,MutateBody.class); var user=subject(request);
         if(!AuthV2SecurityConfiguration.mutationAllowed(caller(request),body.service())) throw new AccessDeniedException("Caller service is not allowed");
         var result=decisions.mayMutate(user.proof().username(),body.service());
+        sessions.requireCurrent(user.proof());
         denied(user,"service",body.service(),"mutate",result); return new PermissionCheckResponse(result.allowed(),result.reason());
     }
     @PostMapping("/permissions/version")
@@ -106,8 +112,7 @@ public class InternalV2Controller {
     }
     private TrustedUser subject(HttpServletRequest request) {
         if(!(request.getAttribute(TrustedUser.ATTRIBUTE) instanceof TrustedUser user)) throw new AccessDeniedException("Missing authenticated user");
-        var proof=user.proof();
-        if(!sessions.isActive(proof.uid(),proof.username(),proof.accessVersion())) throw new AccessDeniedException("Inactive session");
+        sessions.requireCurrent(user.proof());
         return user;
     }
     private static String caller(HttpServletRequest request) { return WorkloadProofFilter.trusted(request).workload().caller(); }

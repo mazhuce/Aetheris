@@ -11,7 +11,7 @@ import java.util.List;
  * @param created        新增登记的表数
  * @param updated        更新的既有表数
  * @param removed        标记为已消失（stale）的表数
- * @param skipped        因手工登记而跳过的表数
+ * @param skipped        因手工登记、不同归属或并发修改而跳过的表数
  * @param failures       采集失败的库及原因
  */
 public record MetadataSyncResult(

@@ -22,7 +22,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 表级血缘端点。读取要求认证身份；登记、解析与维护视为表元数据的写管理，
+ * 表级血缘以名称保存端点，无法按表 ID 区分同名表。读取要求全局表可见权限；登记、解析与维护视为表元数据的写管理，
  * 需要 table.update 权限（admin 经决策引擎全量通过，viewer 默认拒绝）。
  */
 @RestController
@@ -51,13 +51,13 @@ public class LineageRelationController {
 
     @GetMapping
     public List<LineageRelation> list(HttpServletRequest request) {
-        security.requireIdentity(request);
+        security.requireUnrestricted(request, "table", "view");
         return service.list();
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<LineageRelation> getById(HttpServletRequest request, @PathVariable Long id) {
-        security.requireIdentity(request);
+        security.requireUnrestricted(request, "table", "view");
         LineageRelation relation = service.getById(id);
         return relation != null ? ResponseEntity.ok(relation) : ResponseEntity.notFound().build();
     }

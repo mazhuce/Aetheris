@@ -11,12 +11,13 @@ import {
 import { useNavigate } from 'react-router-dom'
 import PageHeader from '@/components/PageHeader'
 import { usePreferences } from '@/contexts/PreferencesContext'
-import { useNavigationConfig } from '@/contexts/NavigationContext'
+import { useNavigation, useNavigationConfig } from '@/contexts/NavigationContext'
 import { isItemVisible, isModuleVisible, navModules } from '@/constants/navigation'
 import type { ColorMode } from '@/utils/preferences'
 
 const HOME_OPTIONS = [
-  { value: '/learning/overview', label: '数据概览' },
+  { value: '/learning/overview', label: '按角色选择' },
+  { value: '/learning/interview', label: '模拟面试' },
   { value: '/operations/overview', label: '运行概览' },
   { value: '/workbench/todos', label: '我的待办' },
   { value: '/workbench/recent', label: '最近访问' }
@@ -33,6 +34,9 @@ export default function SettingsPage() {
     resetPreferences
   } = usePreferences()
   const { config } = useNavigationConfig()
+  const { platformModules, role } = useNavigation('/settings')
+  const homeOptions = HOME_OPTIONS.filter(({ value }) => value.startsWith('/learning')
+    || role === 'admin' || platformModules.some((module) => module.children.some((item) => item.path === value)))
 
   const visibleModuleCount = navModules.filter((module) => isModuleVisible(module.key, config)).length
   const visibleItemCount = navModules
@@ -100,7 +104,7 @@ export default function SettingsPage() {
               <Select
                 className="settings-select"
                 value={homePath}
-                options={HOME_OPTIONS}
+                options={homeOptions}
                 onChange={(value) => updatePreferences({ homePath: value })}
               />
             </div>
@@ -119,7 +123,7 @@ export default function SettingsPage() {
 
             <div className="settings-reset">
               <Button icon={<ReloadOutlined />} onClick={handleReset}>恢复默认设置</Button>
-              <span>恢复为深色主题、标准动态效果和学习路径首页。</span>
+              <span>恢复为深色主题、标准动态效果和按角色进入首页。</span>
             </div>
           </Card>
 

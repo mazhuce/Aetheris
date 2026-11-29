@@ -1,65 +1,63 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button, Col, Row, Space, Table, Tag, Typography } from 'antd'
 import type { TableColumnsType } from 'antd'
+import { Link } from 'react-router-dom'
 import { CheckCircleOutlined, DownloadOutlined, ProjectOutlined, ReloadOutlined, SafetyCertificateOutlined, TrophyOutlined } from '@ant-design/icons'
 import PageHeader from '@/components/PageHeader'
 import DataSurface from '@/components/DataSurface'
 import StatCard from '@/components/StatCard'
 import { ErrorState, LoadingState } from '@/components/FeedbackState'
-import { getLearningPath, getProgress, listLearningPaths, listProjects, trackLearningEvent, type LearningPathSummary, type ProgressView, type ProjectView } from '@/api/learning'
+import { getLearningPath, getProgress, listLearningPaths, listProjects, trackLearningEvent, type ProgressView, type ProjectView } from '@/api/learning'
 import { useAuthSession } from '@/hooks/useAuthSession'
 import { buildPortfolioMarkdown, type LabEvidence } from './portfolioExport'
 
 export default function LearningPortfolioPage() {
   const session = useAuthSession()
-  const [progress, setProgress] = useState<ProgressView | null>(null)
-  const [projects, setProjects] = useState<ProjectView[]>([])
-  const [labEvidence, setLabEvidence] = useState<LabEvidence[]>([])
+  const [snapshot, setSnapshot] = useState<{ progress: ProgressView; projects: ProjectView[]; labEvidence: LabEvidence[] }>()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string>()
 
-  const refresh = useCallback(async (signal?: AbortSignal) => {
+  const [revision, setRevision] = useState(0)
+  const refresh = () => setRevision((value) => value + 1)
+
+  useEffect(() => {
+    let active = true
     setLoading(true)
     setError(undefined)
-    try {
+    void (async () => {
       const [nextProgress, nextProjects, paths] = await Promise.all([
         getProgress(), listProjects(), listLearningPaths()
       ])
-      if (signal?.aborted) return
-      setProgress(nextProgress)
-      setProjects(nextProjects)
-      const details = await Promise.all(paths.map(async (path: LearningPathSummary) => ({
+      if (!active) return
+      const details = await Promise.all(paths.map(async (path) => ({
         path,
-        detail: await getLearningPath(path.code).catch(() => null)
+        detail: await getLearningPath(path.code)
       })))
-      if (signal?.aborted) return
-      setLabEvidence(details.flatMap(({ path, detail }) =>
-        (detail?.modules ?? []).flatMap((module) =>
-          module.labs
-            .filter((lab) => lab.passed)
-            .map((lab) => ({ pathTitle: path.title, code: lab.code, title: lab.title, level: lab.level, score: lab.bestScore ?? 0 }))
-        )
-      ))
-    } catch {
-      if (!signal?.aborted) setError('求职证据加载失败，请稍后重试。')
-    } finally {
-      if (!signal?.aborted) setLoading(false)
-    }
-  }, [])
+      if (!active) return
+      const evidence = new Map<string, LabEvidence>()
+      for (const { path, detail } of details) {
+        for (const lab of detail.modules.flatMap((module) => module.labs).filter((item) => item.passed)) {
+          evidence.set(lab.code, { pathTitle: path.title, code: lab.code, title: lab.title, level: lab.level, score: lab.bestScore ?? 0 })
+        }
+      }
+      setSnapshot({ progress: nextProgress, projects: nextProjects, labEvidence: [...evidence.values()] })
+    })().catch(() => {
+      if (active) setError('求职证据加载失败。重新加载完整证据后可导出。')
+    }).finally(() => {
+      if (active) setLoading(false)
+    })
+    return () => { active = false }
+  }, [revision, session.generation])
 
-  useEffect(() => {
-    const controller = new AbortController()
-    void refresh(controller.signal)
-    return () => controller.abort()
-  }, [refresh])
-
-  const activeProjects = projects.filter((project) => project.passedLabs > 0)
+  const progress = snapshot?.progress
+  const labEvidence = snapshot?.labEvidence ?? []
+  const activeProjects = (snapshot?.projects ?? []).filter((project) => project.passedLabs > 0)
   const completedProjects = activeProjects.filter((project) => project.labCount > 0 && project.passedLabs >= project.labCount).length
 
   const exportMarkdown = () => {
-    if (!progress) return
+    if (!progress || loading || error) return
     const username = session.status === 'authenticated' ? session.user.username : undefined
-    const markdown = buildPortfolioMarkdown({ progress, projects: activeProjects, labEvidence, username })
+    const markdown = buildPortfolioMarkdown({ progress, projects: activeProjects, labEvidence, username, evidenceOrigin: window.location.origin })
     void trackLearningEvent('portfolio_exported', {
       payload: JSON.stringify({ labs: labEvidence.length, credentials: progress.credentials.length })
     })
@@ -91,13 +89,13 @@ export default function LearningPortfolioPage() {
 
   const labColumns: TableColumnsType<LabEvidence> = [
     { title: '路径', dataIndex: 'pathTitle' },
-    { title: '任务', dataIndex: 'title' },
+    { title: '任务', dataIndex: 'title', render: (title: string, lab) => <Link to={`/learning/labs/${lab.code}`}>{title}</Link> },
     { title: '等级', dataIndex: 'level', width: 80 },
     { title: '最佳得分', dataIndex: 'score', width: 100 }
   ]
 
   const projectColumns: TableColumnsType<ProjectView> = [
-    { title: '项目', dataIndex: 'title' },
+    { title: '项目', dataIndex: 'title', render: (title: string, project) => <Link to={`/learning/projects/${project.code}`}>{title}</Link> },
     { title: '等级', dataIndex: 'level', width: 80 },
     {
       title: '任务进度',
@@ -106,7 +104,7 @@ export default function LearningPortfolioPage() {
       render: (_, row) => `${row.passedLabs}/${row.labCount}`
     },
     {
-      title: '交付物',
+      title: '项目交付要求',
       dataIndex: 'deliverables',
       render: (deliverables: string[]) => deliverables.length
         ? <Space wrap size={4}>{deliverables.map((item) => <Tag key={item}>{item}</Tag>)}</Space>
@@ -128,26 +126,27 @@ export default function LearningPortfolioPage() {
   return (
     <>
       <PageHeader
-        description="汇总真实判分产生的学习进度、能力、项目交付物与凭证，可导出为求职证据包。证据不代表企业部署或第三方认证。"
+        title="求职作品"
+        description="导出已通过的任务、成绩、项目进度与凭证。"
         extra={(
           <Space size={8}>
-            <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void refresh()}>刷新</Button>
-            <Button type="primary" icon={<DownloadOutlined />} disabled={!progress} onClick={exportMarkdown}>导出证据包</Button>
+            <Button icon={<ReloadOutlined />} loading={loading} onClick={refresh}>刷新</Button>
+            <Button type="primary" icon={<DownloadOutlined />} disabled={!progress || loading || !!error} onClick={exportMarkdown}>导出证据包</Button>
           </Space>
         )}
       />
 
       {error ? (
-        <ErrorState description={error} onRetry={() => void refresh()} />
-      ) : !progress ? (
+        <ErrorState description={error} onRetry={refresh} />
+      ) : loading || !progress ? (
         <LoadingState rows={4} />
       ) : (
         <>
           <Row gutter={12} className="stat-row">
-            <Col span={6}><StatCard title="完成进度" value={`${progress.completed}/${progress.total}`} icon={<CheckCircleOutlined />} /></Col>
-            <Col span={6}><StatCard title="平均得分" value={`${progress.averageScore} 分`} icon={<TrophyOutlined />} tone="green" /></Col>
-            <Col span={6}><StatCard title="已获凭证" value={`${progress.credentials.length} 项`} icon={<SafetyCertificateOutlined />} tone="orange" /></Col>
-            <Col span={6}><StatCard title="已完成项目" value={`${completedProjects}/${activeProjects.length}`} icon={<ProjectOutlined />} /></Col>
+            <Col xs={12} lg={6}><StatCard title="完成进度" value={`${progress.completed}/${progress.total}`} icon={<CheckCircleOutlined />} /></Col>
+            <Col xs={12} lg={6}><StatCard title="通过任务均分" value={`${progress.averageScore} 分`} icon={<TrophyOutlined />} tone="green" /></Col>
+            <Col xs={12} lg={6}><StatCard title="已获凭证" value={`${progress.credentials.length} 项`} icon={<SafetyCertificateOutlined />} tone="orange" /></Col>
+            <Col xs={12} lg={6}><StatCard title="已完成项目" value={`${completedProjects}/${activeProjects.length}`} icon={<ProjectOutlined />} /></Col>
           </Row>
 
           <DataSurface title="能力清单" description="由真实提交与判分累计，按能力维度汇总最佳成绩。" label="能力清单">
@@ -172,7 +171,7 @@ export default function LearningPortfolioPage() {
             />
           </DataSurface>
 
-          <DataSurface title="项目与交付物" description="你已参与项目的完成度与可展示交付物。" label="项目与交付物">
+          <DataSurface title="项目完成记录" description="点击项目查看任务判分和项目交付要求。" label="项目完成记录">
             <Table
               rowKey="code"
               size="small"

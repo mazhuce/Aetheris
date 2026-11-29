@@ -771,7 +771,7 @@ export interface QueryHistoryRecord {
   username: string
   datasourceId: number
   datasourceName?: string
-  sqlText: string
+  sqlText?: string | null
   status: 'success' | 'failed'
   rowCount?: number
   durationMs?: number

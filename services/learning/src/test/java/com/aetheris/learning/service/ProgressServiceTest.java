@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -31,6 +32,40 @@ class ProgressServiceTest {
         LearningModels.LabRecord record = mock(LearningModels.LabRecord.class);
         when(record.code()).thenReturn(code);
         return record;
+    }
+
+    @Test
+    void averagesPublishedPassedLabsOnceAndCombinesSharedSkillsAcrossPaths() {
+        var development = mock(LearningRepository.PathRow.class);
+        var analysis = mock(LearningRepository.PathRow.class);
+        when(development.code()).thenReturn("development");
+        when(analysis.code()).thenReturn("analysis");
+        var first = lab("sql-first");
+        var second = lab("sql-second");
+        var pending = lab("sql-pending");
+        var sql = new LearningRepository.SkillRow("sql", "SQL", "L1", "[]", "编写 SQL");
+        var modeling = new LearningRepository.SkillRow("model", "建模", "L1", "[]", "定义粒度");
+        when(repository.listPaths()).thenReturn(List.of(development, analysis));
+        when(repository.listLabs("development")).thenReturn(List.of(first, pending));
+        when(repository.listLabs("analysis")).thenReturn(List.of(second));
+        when(repository.allLabSkills()).thenReturn(Map.of(
+                "sql-first", List.of("sql", "model"), "sql-second", List.of("sql"), "sql-pending", List.of("sql")));
+        when(repository.listSkills("development")).thenReturn(List.of(sql, modeling));
+        when(repository.listSkills("analysis")).thenReturn(List.of(sql));
+        when(repository.bestAttempts(1L, "development")).thenReturn(Map.of(
+                "sql-first", new LearningRepository.AttemptRow("sql-first", 60, true, "passed"),
+                "sql-pending", new LearningRepository.AttemptRow("sql-pending", 95, false, "failed"),
+                "archived", new LearningRepository.AttemptRow("archived", 100, true, "passed")));
+        when(repository.bestAttempts(1L, "analysis")).thenReturn(Map.of(
+                "sql-second", new LearningRepository.AttemptRow("sql-second", 100, true, "passed")));
+
+        var result = service.progress(1L);
+
+        assertEquals(2, result.completed());
+        assertEquals(3, result.total());
+        assertEquals(80, result.averageScore());
+        assertEquals(3, result.skills().getFirst().labs());
+        assertEquals(2, result.skills().getFirst().passedLabs());
     }
 
     @Test

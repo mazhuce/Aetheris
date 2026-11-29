@@ -1,0 +1,17 @@
+.virtual-teacher { width: 100%; aspect-ratio: 1; position: relative; isolation: isolate; }
+.virtual-teacher__portrait { width: 100%; height: 100%; position: relative; transform-origin: 50% 82%; }
+.virtual-teacher img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; user-select: none; }
+.virtual-teacher img + img { position: absolute; inset: 0; }
+.virtual-teacher__expression[data-visible='false'], .virtual-teacher__mouth { visibility: hidden; }
+.virtual-teacher[data-mouth='mid'] .virtual-teacher__mouth--mid,
+.virtual-teacher[data-mouth='open'] .virtual-teacher__mouth--open { visibility: visible; }
+.virtual-teacher__blink { opacity: 0; }
+.virtual-teacher[data-active='true'] .virtual-teacher__portrait { animation: teacher-breathe 7s ease-in-out infinite; }
+.virtual-teacher[data-active='true'] .virtual-teacher__blink { animation: teacher-blink 6.7s linear infinite; }
+@keyframes teacher-breathe { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-1px) rotate(.25deg); } }
+@keyframes teacher-blink { 0%, 44%, 47%, 100% { opacity: 0; } 45%, 46% { opacity: 1; } }
+:root[data-reduce-motion='true'] .virtual-teacher__portrait,
+:root[data-reduce-motion='true'] .virtual-teacher__blink { animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .virtual-teacher__portrait, .virtual-teacher__blink { animation: none !important; }
+}

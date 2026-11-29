@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { App, Button, Col, Empty, Pagination, Popconfirm, Row, Tag, Typography } from 'antd'
 import { ClockCircleOutlined, DeleteOutlined, RightOutlined } from '@ant-design/icons'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import PageHeader from '@/components/PageHeader'
 import DataSurface from '@/components/DataSurface'
 import StatCard from '@/components/StatCard'
@@ -27,7 +27,8 @@ export default function RecentVisitsPage() {
   const { message } = App.useApp()
   const navigate = useNavigate()
   const session = useAuthSession()
-  const { items: navItems } = useNavigation()
+  const { pathname } = useLocation()
+  const { items: navItems } = useNavigation(pathname)
   const username = session.status === 'authenticated' ? session.user.username : undefined
   const [visits, setVisits] = useState<RecentVisit[]>([])
   const [page, setPage] = useState(1)

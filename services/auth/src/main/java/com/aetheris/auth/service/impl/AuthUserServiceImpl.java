@@ -14,6 +14,18 @@ public class AuthUserServiceImpl extends ServiceImpl<AuthUserMapper, AuthUser>
         implements AuthUserService {
 
     @Override
+    @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void lockAccountMutations() {
+        // Never silently take a transaction lock that autocommit would immediately release.
+        if (!org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Account administration requires a database transaction");
+        }
+        if (!Integer.valueOf(1).equals(baseMapper.lockAccountMutations())) {
+            throw new IllegalStateException("Account administration lock unavailable");
+        }
+    }
+
+    @Override
     public Optional<AuthUser> findByUsername(String username) {
         return Optional.ofNullable(getOne(
                 new LambdaQueryWrapper<AuthUser>().eq(AuthUser::getUsername, username)));

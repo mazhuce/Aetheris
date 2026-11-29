@@ -27,10 +27,10 @@ const renderPage = () =>
   )
 
 describe('菜单配置页', () => {
-  it('列出一级与二级菜单，工作台默认关闭', () => {
+  it('列出一级与二级菜单，工作台默认开启', () => {
     renderPage()
     expect(screen.getByRole('heading', { name: '菜单配置' })).toBeInTheDocument()
-    expect(screen.getByLabelText('工作台是否展示')).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByLabelText('工作台是否展示')).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByLabelText('学习中心是否展示')).toHaveAttribute('aria-checked', 'true')
   })
 

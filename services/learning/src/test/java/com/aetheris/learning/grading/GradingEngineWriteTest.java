@@ -47,30 +47,30 @@ class GradingEngineWriteTest {
     @Test
     void passesWhenTheFinalTableStateMatches() {
         QueryResult state = QueryResult.of(List.of("order_id"), List.of(List.of("1")), 5, false);
-        when(executor.execute(eq("sb_u1"), anyString(), anyInt())).thenReturn(state);
+        when(executor.executeWriteExercise(eq("sb_u1"), anyString(), anyString(), anyInt(), eq("orders_raw")))
+                .thenReturn(state);
 
         LearningModels.GradedSubmission graded = engine.grade(lab, "sb_u1",
                 "UPDATE orders_raw SET quantity = 0 WHERE quantity < 0 AND is_deleted = false");
 
         assertThat(graded.passed()).isTrue();
         assertThat(graded.summary()).contains("最终表状态一致");
-        verify(executor, times(2)).executeUpdate(eq("sb_u1"), anyString(), anyInt(), eq("orders_raw"));
-        verify(executor, times(2)).execute(eq("sb_u1"), anyString(), anyInt());
-        verify(executor, times(2)).resetTable("sb_u1", "orders_raw");
+        verify(executor, times(2)).executeWriteExercise(eq("sb_u1"), anyString(), anyString(), anyInt(), eq("orders_raw"));
     }
 
     @Test
-    void failsWhenTheFinalStateDiffersButStillResetsTheTable() {
+    void failsWhenTheFinalStateDiffers() {
         QueryResult learner = QueryResult.of(List.of("order_id"), List.of(List.of("1")), 5, false);
         QueryResult expected = QueryResult.of(List.of("order_id"), List.of(List.of("2")), 5, false);
-        when(executor.execute(eq("sb_u1"), anyString(), anyInt())).thenReturn(learner, expected);
+        when(executor.executeWriteExercise(eq("sb_u1"), anyString(), anyString(), anyInt(), eq("orders_raw")))
+                .thenReturn(expected, learner);
 
         LearningModels.GradedSubmission graded = engine.grade(lab, "sb_u1",
                 "UPDATE orders_raw SET quantity = 0 WHERE quantity < 0 AND is_deleted = false");
 
         assertThat(graded.passed()).isFalse();
         assertThat(graded.summary()).contains("最终表状态与标准答案不一致");
-        verify(executor, times(2)).resetTable("sb_u1", "orders_raw");
+        verify(executor, times(2)).executeWriteExercise(eq("sb_u1"), anyString(), anyString(), anyInt(), eq("orders_raw"));
     }
 
     @Test
@@ -80,6 +80,6 @@ class GradingEngineWriteTest {
 
         assertThat(graded.passed()).isFalse();
         assertThat(graded.summary()).contains("结构规范未通过");
-        verify(executor, never()).executeUpdate(anyString(), anyString(), anyInt(), anyString());
+        verify(executor, never()).executeWriteExercise(anyString(), anyString(), anyString(), anyInt(), anyString());
     }
 }

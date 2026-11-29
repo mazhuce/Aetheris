@@ -5,6 +5,8 @@ import com.aetheris.learning.model.LearningModels;
 import com.aetheris.learning.repository.LearningRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.Optional;
@@ -20,6 +22,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class TutorServiceTest {
@@ -60,6 +63,38 @@ class TutorServiceTest {
         assertThat(chat.reply()).contains("已经通过");
         verify(repository).claimTutorQuota(eq(1L), eq("l3-rfm"), eq("还能怎么优化？"), anyInt());
         verify(repository).insertTutorMessage(eq(1L), eq("l3-rfm"), eq("assistant"), anyString(), eq("rule-based"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"draft", "archived"})
+    void unpublishedLabsAreUnavailableAcrossTutorEntryPoints(String status) {
+        var unpublished = new LearningModels.LabRecord(lab.id(), lab.code(), lab.moduleCode(), lab.title(),
+                lab.level(), lab.difficulty(), lab.taskType(), lab.summary(), lab.scenario(), lab.objective(),
+                lab.steps(), lab.tableRefs(), lab.starterSql(), lab.expectedSql(), lab.staticPolicy(), lab.rubric(),
+                lab.passScore(), lab.estimatedMinutes(), status, lab.version(), lab.orderNo(), lab.sandboxTier(),
+                lab.relatedFeatures(), lab.knowledge());
+        when(repository.findLab(lab.code())).thenReturn(Optional.of(unpublished));
+
+        assertThatThrownBy(() -> tutorService.chat(1L, lab.code(), "请解释任务目标"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("尚未发布");
+        assertThatThrownBy(() -> tutorService.hint(1L, lab.code()))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("尚未发布");
+        assertThatThrownBy(() -> tutorService.history(1L, lab.code()))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("尚未发布");
+
+        verify(repository, never()).claimTutorQuota(anyLong(), anyString(), anyString(), anyInt());
+        verify(repository, never()).countHints(anyLong(), anyString());
+        verify(repository, never()).listTutorMessages(anyLong(), anyString(), anyInt());
+        verify(repository, never()).insertHint(anyLong(), anyString(), anyInt(), anyString());
+        verify(repository, never()).insertTutorMessage(anyLong(), anyString(), anyString(), anyString(), any());
+        verifyNoInteractions(aiTutorClient, submissionService);
+    }
+
+    @Test
+    void publishedTutorHistoryUsesOnlyTheCurrentLearner() {
+        tutorService.history(17L, lab.code());
+
+        verify(repository).listTutorMessages(17L, lab.code(), 30);
     }
 
     @Test

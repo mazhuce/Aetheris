@@ -1,9 +1,17 @@
-import { render, screen, fireEvent, act } from '@testing-library/react'
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
 import { NavigationProvider, useNavigation, useNavigationConfig } from './NavigationContext'
 import { NAVIGATION_CONFIG_KEY } from '@/constants/navigation'
 
-function Probe() {
-  const { modules } = useNavigation()
+const identity = vi.hoisted(() => ({ role: 'admin' as 'admin' | 'viewer' }))
+vi.mock('@/hooks/useAuthSession', () => ({
+  useAuthSession: () => ({ status: 'authenticated', generation: 1, user: { role: identity.role, username: 'fixture' } })
+}))
+vi.mock('@/api/resourcePermissions', () => ({
+  getNavigationAccess: vi.fn(async () => ({ resources: [], manage: false }))
+}))
+
+function Probe({ path }: { path: string }) {
+  const { modules, denied, accessPending } = useNavigation(path)
   const { config, patchConfig, resetConfig } = useNavigationConfig()
   const labelsOf = (key: string) =>
     modules.find((module) => module.key === key)?.children.map((child) => child.label).join('|') ?? 'none'
@@ -13,28 +21,32 @@ function Probe() {
       <div data-testid="modules">{modules.map((module) => module.label).join('|')}</div>
       <div data-testid="assets">{labelsOf('assets')}</div>
       <div data-testid="development">{labelsOf('development')}</div>
-      <div data-testid="platform">{labelsOf('platform-management')}</div>
+      <div data-testid="gate">{denied ? accessPending ? 'pending' : 'denied' : 'open'}</div>
       <button onClick={() => patchConfig({ hiddenModules: [...config.hiddenModules, 'assets'] })}>hide-assets</button>
       <button onClick={() => patchConfig({ itemModule: { 'assets-metrics': 'development' } })}>move-metric</button>
-      <button onClick={() => patchConfig({ visibleModules: ['workbench'] })}>show-workbench</button>
       <button onClick={() => resetConfig()}>reset</button>
     </div>
   )
 }
 
-const renderProbe = () =>
+const renderProbe = (path = '/platform') =>
   render(
     <NavigationProvider>
-      <Probe />
+      <Probe path={path} />
     </NavigationProvider>
   )
 
 describe('NavigationProvider', () => {
-  it('默认隐藏工作台，并把学习者菜单渲染出来', () => {
-    renderProbe()
+  beforeEach(() => {
+    localStorage.clear()
+    identity.role = 'admin'
+  })
+
+  it('学习工作区只渲染学习、实训和求职目录', () => {
+    renderProbe('/learning/overview')
     expect(screen.getByTestId('modules').textContent).not.toContain('工作台')
     expect(screen.getByTestId('modules').textContent).toContain('学习中心')
-    expect(screen.getByTestId('modules').textContent).toContain('实训台')
+    expect(screen.getByTestId('modules').textContent).toContain('项目实训')
   })
 
   it('切换一级菜单后导航立即重算', () => {
@@ -60,16 +72,11 @@ describe('NavigationProvider', () => {
     expect(screen.getByTestId('development').textContent).toContain('指标资产')
   })
 
-  it('开启默认隐藏的工作台后收进平台管理', () => {
-    renderProbe()
-    expect(screen.getByTestId('platform').textContent).not.toContain('工作台')
-
-    act(() => {
-      fireEvent.click(screen.getByText('show-workbench'))
-    })
-
-    expect(screen.getByTestId('platform').textContent).toContain('工作台')
-    expect(screen.getByTestId('modules').textContent).not.toContain('工作台|')
+  it('直接打开专业页面时等待权限检查，并阻止无授权用户', async () => {
+    identity.role = 'viewer'
+    renderProbe('/development/sql')
+    expect(screen.getByTestId('gate').textContent).toBe('pending')
+    await waitFor(() => expect(screen.getByTestId('gate').textContent).toBe('denied'))
   })
 
   it('配置写入本地存储，恢复默认后清空', () => {

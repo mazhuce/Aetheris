@@ -1,6 +1,10 @@
 package com.aetheris.auth.controller;
 
 import com.aetheris.auth.service.PermissionDecisionService;
+import com.aetheris.auth.security.AuthSessionValidator;
+import com.aetheris.auth.web.AccessDeniedException;
+import com.aetheris.security.servlet.TrustedUser;
+import com.aetheris.security.protocol.UserProof;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
@@ -15,11 +19,14 @@ public class SelfPermissionController {
             "governance_policy","data_standard","dataset","dashboard");
     private static final Set<String> ACTIONS=Set.of("view","query","update","delete","execute","publish");
     private final PermissionDecisionService permissions;
-    public SelfPermissionController(PermissionDecisionService permissions) { this.permissions=permissions; }
+    private final AuthSessionValidator sessions;
+    public SelfPermissionController(PermissionDecisionService permissions, AuthSessionValidator sessions) {
+        this.permissions = permissions;
+        this.sessions = sessions;
+    }
 
     @GetMapping
     public ResponseEntity<PermissionHints> check(
-            @RequestAttribute("aetheris.username") String username,
             @RequestParam(required=false) String resourceType,@RequestParam(required=false) String action,
             @RequestParam(required=false) String ids,HttpServletRequest request) {
         if(!Set.of("resourceType","action","ids").containsAll(request.getParameterMap().keySet()))
@@ -34,9 +41,27 @@ public class SelfPermissionController {
             if(!entry.matches("[1-9][0-9]{0,18}")) throw new IllegalArgumentException("资源ID格式不正确");
             contexts.put(Long.parseLong(entry),Map.of());
         }
-        Set<Long> allowed=permissions.allowedIds(username,resourceType,action,contexts);
+        var proof = proof(request);
+        Set<Long> allowed=permissions.allowedIds(proof.username(),resourceType,action,contexts);
+        sessions.requireCurrent(proof);
         List<Long> actual=contexts.keySet().stream().filter(allowed::contains).toList();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new PermissionHints(actual));
     }
     public record PermissionHints(List<Long> allowedIds) { }
+
+    @GetMapping("/navigation")
+    public ResponseEntity<NavigationHints> navigation(HttpServletRequest request) {
+        var proof = proof(request);
+        var hints = new NavigationHints(permissions.navigationResources(proof.username()),
+                permissions.mayManage(proof.username()).allowed());
+        sessions.requireCurrent(proof);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(hints);
+    }
+
+    private static UserProof proof(HttpServletRequest request) {
+        if (request.getAttribute(TrustedUser.ATTRIBUTE) instanceof TrustedUser actor) return actor.proof();
+        throw new AccessDeniedException("缺少有效的用户证明");
+    }
+
+    public record NavigationHints(Set<String> resources, boolean manage) { }
 }

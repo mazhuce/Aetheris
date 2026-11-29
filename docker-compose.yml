@@ -398,6 +398,7 @@ services:
       DEEPSEEK_API_KEY: ${AETHERIS_LLM_API_KEY:-${DEEPSEEK_API_KEY:-}}
       DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
       DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
+      AETHERIS_INTERVIEW_SPEECH_URL: http://interview-speech:8078
       # agent 的元数据检索与只读查询下沉到 metadata 服务；
       # 缺少这两个变量会让 base-url 回落到 localhost 而指向 ai-agent 自身，
       # 表现为工具调用全部返回空、模型误以为仓库里没有任何表。
@@ -411,6 +412,28 @@ services:
         condition: service_healthy
       metadata-service:
         condition: service_healthy
+
+  interview-speech:
+    profiles: [interview-voice]
+    build:
+      context: ./services/interview-speech
+      additional_contexts:
+        interview_models: ${INTERVIEW_SPEECH_MODELS_DIR:-./.local-run/interview-speech}
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 64
+    mem_limit: 1408m
+    cpus: 2
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8078/health', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      start_period: 60s
+      retries: 4
 
   auth-service:
     <<: *java-runtime

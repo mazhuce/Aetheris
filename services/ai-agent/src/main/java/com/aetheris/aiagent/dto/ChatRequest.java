@@ -20,9 +20,10 @@ public record ChatRequest(
         List<@NotNull ChatMessageDto> messages,
         Boolean dataMode,
         String mode,
-        @jakarta.validation.constraints.Size(max=600) String context) {
+        @jakarta.validation.constraints.Size(max=600) String context,
+        @jakarta.validation.constraints.Size(max=1800) String studyMaterial) {
     public ChatRequest(Long conversationId, List<ChatMessageDto> messages, Boolean dataMode) {
-        this(conversationId, messages, dataMode, null, null);
+        this(conversationId, messages, dataMode, null, null, null);
     }
 
     public ChatRequest { if(messages!=null)messages=java.util.Collections.unmodifiableList(new java.util.ArrayList<>(messages)); }
@@ -35,5 +36,9 @@ public record ChatRequest(
     /** 专家模式：固定「平台服务专家」人格，并携带页面学习上下文。 */
     public boolean isExpert() {
         return "expert".equalsIgnoreCase(mode);
+    }
+
+    public boolean isInterview() {
+        return "interview".equalsIgnoreCase(mode);
     }
 }

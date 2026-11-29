@@ -14,6 +14,11 @@ export interface PortfolioSnapshot {
   labEvidence?: LabEvidence[]
   username?: string
   generatedAt?: Date
+  evidenceOrigin?: string
+}
+
+function tableCell(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/[|\[\]]/g, '\\$&').replace(/[\r\n]+/g, ' ')
 }
 
 export function buildPortfolioMarkdown({
@@ -21,20 +26,21 @@ export function buildPortfolioMarkdown({
   projects,
   labEvidence = [],
   username,
+  evidenceOrigin,
   generatedAt = new Date()
 }: PortfolioSnapshot): string {
   const lines: string[] = []
   lines.push('# Aetheris 学习与求职证据包', '')
   lines.push(`- 学员：${username || '未署名'}`)
   lines.push(`- 生成时间：${generatedAt.toLocaleString('zh-CN', { hour12: false })}`)
-  lines.push(`- 完成进度：${progress.completed}/${progress.total}（${progress.percent}%），平均得分 ${progress.averageScore}`)
+  lines.push(`- 完成进度：${progress.completed}/${progress.total}（${progress.percent}%），通过任务均分 ${progress.averageScore}`)
   lines.push('', '> 证据来自平台真实判分记录；不代表企业部署、第三方认证或雇佣承诺。', '')
   lines.push('## 能力清单', '', '| 能力 | 等级 | 通过任务 | 最佳得分 |', '| --- | --- | --- | --- |')
   if (progress.skills.length === 0) {
     lines.push('| （暂无） |  |  |  |')
   } else {
     for (const skill of progress.skills) {
-      lines.push(`| ${skill.title} | ${skill.level} | ${skill.passedLabs}/${skill.labs} | ${skill.bestScore} |`)
+      lines.push(`| ${tableCell(skill.title)} | ${tableCell(skill.level)} | ${skill.passedLabs}/${skill.labs} | ${skill.bestScore} |`)
     }
   }
   lines.push('', '## 已完成任务', '')
@@ -43,10 +49,12 @@ export function buildPortfolioMarkdown({
   } else {
     lines.push('| 路径 | 任务 | 等级 | 最佳得分 |', '| --- | --- | --- | --- |')
     for (const lab of labEvidence) {
-      lines.push(`| ${lab.pathTitle} | ${lab.title} | ${lab.level} | ${lab.score} |`)
+      const title = tableCell(lab.title)
+      const task = evidenceOrigin ? `[${title}](${evidenceOrigin}/learning/labs/${encodeURIComponent(lab.code)})` : title
+      lines.push(`| ${tableCell(lab.pathTitle)} | ${task} | ${tableCell(lab.level)} | ${lab.score} |`)
     }
   }
-  lines.push('', '## 项目与交付物', '')
+  lines.push('', '## 项目完成记录', '')
   if (projects.length === 0) {
     lines.push('- （暂无已参与项目）')
   } else {
@@ -54,7 +62,8 @@ export function buildPortfolioMarkdown({
       lines.push(`### ${project.title}（${project.level}）`)
       if (project.summary) lines.push('', project.summary)
       lines.push('', `- 任务进度：${project.passedLabs}/${project.labCount}`)
-      lines.push(`- 交付物：${project.deliverables.length ? project.deliverables.join('、') : '暂无'}`)
+      if (evidenceOrigin) lines.push(`- [查看项目任务记录](${evidenceOrigin}/learning/projects/${encodeURIComponent(project.code)})`)
+      lines.push(`- 项目交付要求：${project.deliverables.length ? project.deliverables.join('、') : '暂无'}`)
       lines.push('')
     }
   }

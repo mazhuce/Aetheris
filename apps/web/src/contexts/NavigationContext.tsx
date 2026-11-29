@@ -10,22 +10,29 @@ import {
 import {
   NAVIGATION_CONFIG_KEY,
   defaultNavigationConfig,
+  canOpenPlatformItem,
+  findChildIn,
+  matchPlatformItem,
   flattenNavigation,
   normalizeNavigationConfig,
   resolveNavigation,
   type FlatNavItem,
   type NavChild,
   type NavModule,
+  type NavigationAccess,
   type NavigationConfig,
   type UserRole
 } from '@/constants/navigation'
 import { useAuthSession } from '@/hooks/useAuthSession'
+import { getNavigationAccess } from '@/api/resourcePermissions'
 
 interface NavigationContextValue {
   config: NavigationConfig
   updateConfig: (next: NavigationConfig) => void
   patchConfig: (patch: Partial<NavigationConfig>) => void
   resetConfig: () => void
+  granted: { generation: number; access: NavigationAccess | null } | null
+  retryAccess: () => void
 }
 
 const NavigationConfigContext = createContext<NavigationContextValue | null>(null)
@@ -44,10 +51,31 @@ function readConfig(): NavigationConfig {
  * 菜单配置的唯一数据源。
  *
  * 配置保存在浏览器本地，改完立刻重算导航树，因此顶栏、二级导航、全局搜索
- * 与「最近访问」会在同一次渲染里同步变化；路由本身不依赖配置，页面始终可达。
+ * 与「最近访问」会同步变化。页面访问依据账号授权，菜单配置仅影响呈现。
  */
 export function NavigationProvider({ children }: { children: ReactNode }) {
   const [config, setConfig] = useState<NavigationConfig>(readConfig)
+  const session = useAuthSession()
+  const [granted, setGranted] = useState<NavigationContextValue['granted']>(null)
+  const [accessRevision, setAccessRevision] = useState(0)
+  const generation = session.generation
+  const needsHints = session.status === 'authenticated' && session.user.role !== 'admin'
+
+  useEffect(() => {
+    if (!needsHints) return
+    const controller = new AbortController()
+    getNavigationAccess(controller.signal).then((access) => {
+      if (!controller.signal.aborted) setGranted({ generation, access })
+    }).catch(() => {
+      if (!controller.signal.aborted) setGranted({ generation, access: null })
+    })
+    return () => controller.abort()
+  }, [generation, needsHints, accessRevision])
+
+  const retryAccess = useCallback(() => {
+    setGranted(null)
+    setAccessRevision((value) => value + 1)
+  }, [])
 
   useEffect(() => {
     try {
@@ -61,7 +89,7 @@ export function NavigationProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key !== NAVIGATION_CONFIG_KEY) return
-      setConfig(event.newValue ? normalizeNavigationConfig(JSON.parse(event.newValue)) : defaultNavigationConfig())
+      setConfig(readConfig())
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
@@ -80,8 +108,8 @@ export function NavigationProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const value = useMemo(
-    () => ({ config, updateConfig, patchConfig, resetConfig }),
-    [config, patchConfig, resetConfig, updateConfig]
+    () => ({ config, updateConfig, patchConfig, resetConfig, granted, retryAccess }),
+    [config, patchConfig, resetConfig, updateConfig, granted, retryAccess]
   )
 
   return <NavigationConfigContext.Provider value={value}>{children}</NavigationConfigContext.Provider>
@@ -101,45 +129,55 @@ const FALLBACK_VALUE: NavigationContextValue = {
   config: defaultNavigationConfig(),
   updateConfig: () => undefined,
   patchConfig: () => undefined,
-  resetConfig: () => undefined
+  resetConfig: () => undefined,
+  granted: null,
+  retryAccess: () => undefined
 }
 
 export interface ResolvedNavigation {
   role: UserRole
   modules: NavModule[]
   items: FlatNavItem[]
+  platformModules: NavModule[]
+  workspace: 'learning' | 'platform'
+  accessPending: boolean
+  accessUnavailable: boolean
+  retryAccess: () => void
+  denied: boolean
   findModule: (pathname: string) => NavModule | undefined
   findChild: (pathname: string) => { module: NavModule; child: NavChild } | undefined
 }
 
 /** 当前角色 + 当前配置下的导航树。 */
-export function useNavigation(): ResolvedNavigation {
+export function useNavigation(pathname = ''): ResolvedNavigation {
   const session = useAuthSession()
   const role: UserRole = session.status === 'authenticated' && session.user.role === 'admin' ? 'admin' : 'viewer'
-  const { config } = useNavigationConfig()
+  const { config, granted, retryAccess } = useNavigationConfig()
+  const result = granted?.generation === session.generation ? granted : null
+  const accessPending = session.status === 'authenticated' && role === 'viewer' && !result
 
   return useMemo(() => {
-    const modules = resolveNavigation(role, config)
+    const access = result?.access ?? { resources: [], manage: role === 'admin' }
+    const matched = matchPlatformItem(pathname)
+    const workspace = pathname === '/platform' || !!matched || ((!pathname || pathname === '/settings' || pathname === '/account') && role === 'admin')
+      ? 'platform' : 'learning'
+    const platformModules = resolveNavigation(role, config, access, 'platform')
+    const modules = workspace === 'platform' ? platformModules : resolveNavigation(role, config, access, 'learning')
     const items = flattenNavigation(modules)
-
-    const findChild = (pathname: string) => {
-      let best: { module: NavModule; child: NavChild } | undefined
-      for (const module of modules) {
-        for (const child of module.children) {
-          if (pathname === child.path || pathname.startsWith(child.path + '/')) {
-            if (!best || child.path.length > best.child.path.length) best = { module, child }
-          }
-        }
-      }
-      return best
-    }
+    const findChild = (path: string) => findChildIn(modules, path)
 
     return {
       role,
       modules,
       items,
+      workspace,
+      platformModules,
+      accessPending,
+      accessUnavailable: role === 'viewer' && result?.access === null,
+      retryAccess,
+      denied: !!matched && workspace === 'platform' && !canOpenPlatformItem(matched.child, role, access),
       findChild,
       findModule: (pathname: string) => findChild(pathname)?.module
     }
-  }, [config, role])
+  }, [result, accessPending, config, pathname, role, retryAccess])
 }

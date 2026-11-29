@@ -10,6 +10,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
+import java.util.concurrent.TimeUnit;
+
 @Component
 public class AuditLogFilter implements GlobalFilter, Ordered {
 
@@ -22,28 +24,36 @@ public class AuditLogFilter implements GlobalFilter, Ordered {
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         HttpMethod method = exchange.getRequest().getMethod();
-        String path = exchange.getRequest().getURI().getPath();
+        String path = exchange.getRequest().getURI().getRawPath();
         if (!shouldAudit(method, path)) {
             return chain.filter(exchange);
         }
 
-        long startedAt = System.currentTimeMillis();
-        return chain.filter(exchange).then(Mono.defer(() -> {
+        long startedAt = System.nanoTime();
+        Mono<Void> record = Mono.defer(() -> {
             HttpStatusCode status = exchange.getResponse().getStatusCode();
             AuditEvent event = new AuditEvent(
                     attribute(exchange, JwtAuthFilter.AUTHENTICATED_USER_ATTRIBUTE),
                     attribute(exchange, JwtAuthFilter.AUTHENTICATED_ROLE_ATTRIBUTE),
                     method.name(),
-                    path,
+                    path.length() <= 512 ? path : "/api/[path-over-limit]",
                     status == null ? 200 : status.value(),
-                    System.currentTimeMillis() - startedAt,
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt),
                     clientIp(exchange));
             return auditLogClient.record(event);
-        }));
+        });
+        return Mono.defer(() -> chain.filter(exchange))
+                .onErrorResume(failure -> {
+                    if (exchange.getResponse().isCommitted()) return record.then(Mono.error(failure));
+                    // The framework's exception handler sets the final status before committing.
+                    exchange.getResponse().beforeCommit(() -> record);
+                    return Mono.error(failure);
+                })
+                .then(record);
     }
 
     private boolean shouldAudit(HttpMethod method, String path) {
-        if (!path.startsWith("/api/") || method == HttpMethod.OPTIONS) {
+        if (method == null || path == null || !path.startsWith("/api/") || method == HttpMethod.OPTIONS) {
             return false;
         }
         // 登录必须审计，否则爆破与失败登录无痕迹。
@@ -63,7 +73,8 @@ public class AuditLogFilter implements GlobalFilter, Ordered {
         if (exchange.getRequest().getRemoteAddress() == null) {
             return null;
         }
-        return exchange.getRequest().getRemoteAddress().getAddress().getHostAddress();
+        var remote = exchange.getRequest().getRemoteAddress();
+        return remote.getAddress() == null ? remote.getHostString() : remote.getAddress().getHostAddress();
     }
 
     @Override

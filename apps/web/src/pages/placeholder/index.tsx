@@ -11,7 +11,7 @@ import { useNavigation } from '@/contexts/NavigationContext'
 export default function Placeholder() {
   const location = useLocation()
   const navigate = useNavigate()
-  const { role, findChild } = useNavigation()
+  const { role, findChild } = useNavigation(location.pathname)
   const matched = findChild(location.pathname)
   const module = matched?.module
   const child = matched?.child

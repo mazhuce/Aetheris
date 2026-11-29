@@ -6,7 +6,7 @@ import {
   FolderOutlined,
   SearchOutlined
 } from '@ant-design/icons'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useNavigation } from '@/contexts/NavigationContext'
 import { searchTables, warehouseLayerLabel, type MetadataTable } from '@/api/metadata'
 
@@ -37,7 +37,9 @@ type Result = NavResult | TableResult
  */
 export default function GlobalSearch() {
   const navigate = useNavigate()
-  const { role, items: navItems } = useNavigation()
+  const { pathname } = useLocation()
+  const { role, workspace, items: navItems } = useNavigation(pathname)
+  const canSearchTables = workspace === 'platform' && navItems.some((item) => item.key === 'governance-metadata')
   const [open, setOpen] = useState(false)
   const [keyword, setKeyword] = useState('')
   const [tables, setTables] = useState<MetadataTable[]>([])
@@ -85,7 +87,7 @@ export default function GlobalSearch() {
   useEffect(() => {
     const requestId = ++searchRequestRef.current
     const trimmed = keyword.trim()
-    if (!trimmed) {
+    if (!open || !trimmed || !canSearchTables) {
       if (mountedRef.current) {
         setTables([])
         setTableLoading(false)
@@ -110,7 +112,7 @@ export default function GlobalSearch() {
       }
     }, 250)
     return () => clearTimeout(timer)
-  }, [keyword])
+  }, [open, keyword, canSearchTables])
 
   const navResults = useMemo<NavResult[]>(() => {
     const trimmed = keyword.trim().toLowerCase()

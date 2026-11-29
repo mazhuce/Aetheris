@@ -116,7 +116,8 @@ describe('learning portfolio page', () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
     page()
 
-    fireEvent.click(await screen.findByRole('button', { name: /导出证据包/ }))
+    await screen.findByText('支付成功率日报')
+    fireEvent.click(screen.getByRole('button', { name: /导出证据包/ }))
 
     expect(create).toHaveBeenCalledTimes(1)
     const blob = create.mock.calls[0][0] as Blob
@@ -128,10 +129,24 @@ describe('learning portfolio page', () => {
     })
     expect(text).toContain('# Aetheris 学习与求职证据包')
     expect(text).toContain('不代表企业部署、第三方认证或雇佣承诺')
-    expect(text).toContain('| 数据分析师入门 | 支付成功率日报 | L1 | 90 |')
+    expect(text).toContain('/learning/labs/da-l1-01) | L1 | 90 |')
+    expect(text).toContain('项目交付要求：结业看板、口径说明')
     expect(api.trackLearningEvent).toHaveBeenCalledWith('portfolio_exported', expect.any(Object))
     expect(text).not.toMatch(/password|token|cookie/i)
     click.mockRestore()
+  })
+  it('prevents exporting partial evidence and recovers after a failed path is reloaded', async () => {
+    vi.mocked(api.getProgress).mockResolvedValue(progress)
+    vi.mocked(api.listProjects).mockResolvedValue(projects)
+    vi.mocked(api.listLearningPaths).mockResolvedValue(paths)
+    vi.mocked(api.getLearningPath).mockRejectedValueOnce(new Error('failed')).mockResolvedValue(pathDetail)
+    page()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('求职证据加载失败')
+    expect(screen.getByRole('button', { name: /导出证据包/ })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: /重新加载/ }))
+    expect(await screen.findByText('支付成功率日报')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /导出证据包/ })).toBeEnabled()
   })
   it('shows explicit empty states before any learning activity', async () => {
     vi.mocked(api.getProgress).mockResolvedValue({

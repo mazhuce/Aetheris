@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const origin = process.env.AETHERIS_WEB_ORIGIN ?? 'http://127.0.0.1:5173'
 const chromePath = process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+const screenshotDir = process.env.AETHERIS_SMOKE_OUTPUT
 const port = 9500 + Math.floor(Math.random() * 300)
 
 function readCredentials() {
@@ -99,13 +100,15 @@ async function runOnce(attempt) {
   async function gotoReady(url, settle = 2200) {
     await send('Page.navigate', { url })
     await waitFor(async () => (await evalJs('document.readyState')) === 'complete', 25000, 200)
-    await navReady()
+    if (!url.endsWith('/login')) await navReady()
     await sleep(settle)
   }
   async function capture(file) {
+    if (!screenshotDir) return
     await sleep(600)
     const shot = await send('Page.captureScreenshot', { format: 'png' })
-    fs.writeFileSync(path.join(root, 'artifacts', 'learning-pivot-20261117', file), Buffer.from(shot.data, 'base64'))
+    fs.mkdirSync(screenshotDir, { recursive: true })
+    fs.writeFileSync(path.join(screenshotDir, file), Buffer.from(shot.data, 'base64'))
   }
 
   const checks = {}
@@ -123,31 +126,36 @@ async function runOnce(attempt) {
     checks.shellReady = await navReady()
 
     const labels = await evalJs(`[...new Set([...document.querySelectorAll('.topnav-item-label')].map((el) => el.textContent.trim()))]`)
-    const expected = ['学习中心', '实训台', '数据资产', '智能助手', '我的求职', '平台管理']
-    checks.learnerNavigation = expected.every((label) => labels.includes(label)) && !labels.includes('内容运营')
+    const expected = ['学习中心', '项目实训', '我的求职']
+    checks.learnerNavigation = labels.length === expected.length && expected.every((label) => labels.includes(label))
     checks.navigationLabels = labels
 
     checks.homeOverview = await waitFor(async () => (await evalJs('location.pathname')) === '/learning/overview', 20000, 300)
     checks.overviewFirst = await waitFor(async () =>
-      (await evalJs(`document.querySelector('.subnav-tabs .subnav-item')?.textContent?.trim()`)) === '数据概览', 20000, 400)
+      (await evalJs(`document.querySelector('.subnav-tabs .subnav-item')?.textContent?.trim()`)) === '学习首页', 20000, 400)
     checks.learningOverview = await waitFor(async () =>
       (await evalJs('document.body.innerText')).includes('已完成任务'), 20000, 400)
-    try {
-      await sleep(1200)
-      await capture('home-learning-overview.png')
-      checks.homeScreenshot = true
-    } catch {
-      checks.homeScreenshot = false
+    if (screenshotDir) {
+      try {
+        await sleep(1200)
+        await capture('home-learning-overview.png')
+        checks.homeScreenshot = true
+      } catch {
+        checks.homeScreenshot = false
+      }
     }
 
     await gotoReady(`${origin}/workbench`, 1200)
     checks.legacyWorkbenchRedirect = await waitFor(async () => (await evalJs('location.pathname')) === '/learning/overview', 20000, 300)
 
     await gotoReady(`${origin}/learning`)
-    checks.learningCenter = await waitFor(async () => (await evalJs('document.body.innerText')).includes('学习路径'), 20000, 400)
+    checks.learningCenter = await waitFor(async () => (await evalJs('document.body.innerText')).includes('岗位路径'), 20000, 400)
+    await gotoReady(`${origin}/learning/tasks`)
+    checks.taskCenter = await waitFor(async () => (await evalJs('document.querySelectorAll(".learn-lab").length')) > 0, 20000, 400)
+    await gotoReady(`${origin}/learning/projects`)
     checks.projectsBound = await waitFor(async () => {
       const text = await evalJs('document.body.innerText')
-      return text.includes('端到端项目') && !text.includes('0/0 个任务通过')
+      return text.includes('实战项目') && (await evalJs('document.querySelectorAll(".learn-project").length')) > 0
     }, 20000, 400)
     try {
       await evalJs(`document.querySelector('.learn-project')?.scrollIntoView({ block: 'center' })`)
@@ -157,6 +165,8 @@ async function runOnce(attempt) {
 
     await gotoReady(`${origin}/learning/portfolio`)
     checks.careerPortfolio = await waitFor(async () => (await evalJs('document.body.innerText')).includes('完成进度'), 20000, 400)
+    await gotoReady(`${origin}/learning/interview`)
+    checks.interviewRoom = await waitFor(async () => (await evalJs('document.body.innerText')).includes('开始面试'), 20000, 400)
 
     checks.expertDrawer = await evalJs(`(() => { const button = document.querySelector('button[aria-label="打开平台服务专家"]'); if (!button) return false; button.click(); return true })()`)
       && await waitFor(async () => (await evalJs('document.body.innerText')).includes('平台服务专家'), 8000)

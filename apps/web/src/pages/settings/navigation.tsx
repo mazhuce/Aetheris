@@ -29,6 +29,7 @@ import {
   isItemVisible,
   isModuleVisible,
   navModules,
+  workspaceOfModule,
   type NavChild
 } from '@/constants/navigation'
 
@@ -285,7 +286,7 @@ export default function NavigationConfigPage() {
           size="small"
           className="nav-config-select"
           value={moduleKey}
-          options={moduleOptions}
+          options={moduleOptions.filter((option) => workspaceOfModule(option.value) === workspaceOfModule(row.defaultModule))}
           onChange={(value) => reassignItem(row.key, value)}
           popupMatchSelectWidth={false}
           aria-label={`${row.label}归属`}
@@ -339,7 +340,7 @@ export default function NavigationConfigPage() {
     <div className="nav-config-page">
       <PageHeader
         title="菜单配置"
-        description="调整顶栏结构与二级菜单归属。修改保存在当前浏览器并立即生效；隐藏只是不展示入口，页面本身始终可通过地址访问。"
+        description="设置当前浏览器的菜单显示、顺序和同一工作区内的页面归属。"
         extra={
           <div className="nav-config-actions">
             <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/settings')}>返回设置</Button>
@@ -354,7 +355,7 @@ export default function NavigationConfigPage() {
         className="nav-config-hint"
         type="info"
         showIcon
-        message="一级菜单控制顶栏是否出现，二级菜单控制该菜单项是否出现在对应的一级菜单下。改归属后，该页面会立刻出现在新的二级导航里。"
+        message="学习工作区与数据工作区各自维护一级目录。页面可见范围由账号授权决定。"
       />
 
       <Card className="settings-card nav-config-card" title="一级菜单" extra={<span className="nav-config-count">{moduleRows.filter((row) => row.visible).length} / {moduleRows.length} 展示</span>}>

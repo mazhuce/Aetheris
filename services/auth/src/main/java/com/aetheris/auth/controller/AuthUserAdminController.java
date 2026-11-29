@@ -13,6 +13,8 @@ import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -59,12 +61,14 @@ public class AuthUserAdminController {
     }
 
     @PostMapping
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public ResponseEntity<?> create(
             @RequestAttribute(value = USERNAME_ATTRIBUTE, required = false) String requester,
             @RequestHeader(value = REQUEST_ID_HEADER, required = false) String requestId,
             @Valid @RequestBody CreateAuthUserRequest request) {
-        guard(requester, requestId);
         UsernameRules.requireValid(request.username());
+        authUserService.lockAccountMutations();
+        guard(requester, requestId);
         if (authUserService.findByUsername(request.username()).isPresent()) {
             return ResponseEntity.status(HttpStatus.CONFLICT)
                     .body(Map.of("message", "用户名已存在"));
@@ -83,11 +87,13 @@ public class AuthUserAdminController {
     }
 
     @PutMapping("/{id}")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public ResponseEntity<?> update(
             @PathVariable Long id,
             @RequestAttribute(USERNAME_ATTRIBUTE) String requester,
             @RequestHeader(value = REQUEST_ID_HEADER, required = false) String requestId,
             @Valid @RequestBody UpdateAuthUserRequest request) {
+        authUserService.lockAccountMutations();
         guard(requester, requestId);
         AuthUser user = authUserService.getById(id);
         if (user == null) {
@@ -122,20 +128,28 @@ public class AuthUserAdminController {
         user.setStatus(nextStatus);
         user.setUpdatedAt(OffsetDateTime.now());
         // updateById 会跳过 null 字段，导致昵称/邮箱/手机号无法清空，故显式置空。
-        authUserService.update(user, new LambdaUpdateWrapper<AuthUser>()
+        // A stale profile edit must not restore a concurrently disabled account or old role.
+        boolean updated = authUserService.update(user, new LambdaUpdateWrapper<AuthUser>()
                 .eq(AuthUser::getId, id)
+                .eq(AuthUser::getAccessVersion, user.getAccessVersion())
                 .set(request.nickname() == null, AuthUser::getNickname, null)
                 .set(request.email() == null, AuthUser::getEmail, null)
                 .set(request.phone() == null, AuthUser::getPhone, null)
                 .setSql(securityChange, "session_version = session_version + 1, access_version = access_version + 1"));
+        if (!updated) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("message", "账号状态或权限已变化，请刷新后重试"));
+        }
         return ResponseEntity.ok(AuthUserResponse.from(user));
     }
 
     @DeleteMapping("/{id}")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public ResponseEntity<?> delete(
             @PathVariable Long id,
             @RequestAttribute(USERNAME_ATTRIBUTE) String requester,
             @RequestHeader(value = REQUEST_ID_HEADER, required = false) String requestId) {
+        authUserService.lockAccountMutations();
         guard(requester, requestId);
         AuthUser user = authUserService.getById(id);
         if (user == null) {
@@ -148,7 +162,11 @@ public class AuthUserAdminController {
             return ResponseEntity.status(HttpStatus.CONFLICT)
                     .body(Map.of("message", "系统至少需要一个启用的管理员"));
         }
-        authUserService.removeById(id);
+        if (!authUserService.remove(new LambdaQueryWrapper<AuthUser>()
+                .eq(AuthUser::getId, id).eq(AuthUser::getAccessVersion, user.getAccessVersion()))) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("message", "账号状态或权限已变化，请刷新后重试"));
+        }
         return ResponseEntity.noContent().build();
     }
 

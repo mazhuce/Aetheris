@@ -8,7 +8,7 @@ import {
   FolderOpenOutlined,
   IdcardOutlined,
   PartitionOutlined,
-  AppstoreOutlined,
+  ExperimentOutlined,
   ReadOutlined,
   RobotOutlined,
   SafetyCertificateOutlined,
@@ -37,14 +37,15 @@ export interface NavChild {
   path: string
   status: NavStatus
   requiredRole?: 'admin'
+  needsManagement?: boolean
+  routePrefix?: string
+  exact?: boolean
   description?: string
 }
 
 export interface NavModule {
   key: string
   label: string
-  /** 学习者视图下的一级菜单名称；缺省沿用 label。 */
-  learnerLabel?: string
   icon: ReactNode
   /** 默认是否出现在顶栏；缺省为 true。 */
   defaultVisible?: boolean
@@ -57,18 +58,25 @@ export const navModules: NavModule[] = [
     label: '学习中心',
     icon: <ReadOutlined />,
     children: [
-      { key: 'learning-overview', label: '数据概览', path: '/learning/overview', status: 'available' },
-      { key: 'learning-home', label: '学习路径', path: '/learning', status: 'available' },
-      { key: 'learning-admin', label: '内容运营', path: '/learning/admin', status: 'available', requiredRole: 'admin' },
-      { key: 'learning-mcp', label: 'MCP 调试台', path: '/learning/mcp', status: 'available', requiredRole: 'admin' }
+      { key: 'learning-overview', label: '学习首页', path: '/learning/overview', status: 'available' },
+      { key: 'learning-home', label: '岗位路径', path: '/learning', status: 'available', exact: true }
+    ]
+  },
+  {
+    key: 'practice',
+    label: '项目实训',
+    icon: <ExperimentOutlined />,
+    children: [
+      { key: 'practice-projects', label: '实战项目', path: '/learning/projects', status: 'available' },
+      { key: 'practice-tasks', label: '实训任务', path: '/learning/tasks', routePrefix: '/learning/labs', status: 'available' }
     ]
   },
   {
     key: 'workbench',
     label: '工作台',
     icon: <DashboardOutlined />,
-    defaultVisible: false,
     children: [
+      { key: 'workbench-platform', label: '平台概览', path: '/platform/overview', status: 'available', requiredRole: 'admin' },
       { key: 'workbench-todos', label: '我的待办', path: '/workbench/todos', status: 'available' },
       { key: 'workbench-recent', label: '最近访问', path: '/workbench/recent', status: 'available' }
     ]
@@ -87,7 +95,6 @@ export const navModules: NavModule[] = [
   {
     key: 'development',
     label: '数据开发',
-    learnerLabel: '实训台',
     icon: <CodeOutlined />,
     children: [
       { key: 'development-sql', label: 'SQL开发', path: '/development/sql', status: 'available' },
@@ -158,7 +165,6 @@ export const navModules: NavModule[] = [
   {
     key: 'ai',
     label: '智能中心',
-    learnerLabel: '智能助手',
     icon: <RobotOutlined />,
     children: [
       { key: 'ai-assistant', label: '数据助手', path: '/ai/assistant', status: 'available' },
@@ -173,7 +179,17 @@ export const navModules: NavModule[] = [
     label: '我的求职',
     icon: <IdcardOutlined />,
     children: [
-      { key: 'learning-portfolio', label: '求职证据', path: '/learning/portfolio', status: 'available' }
+      { key: 'career-interview', label: '模拟面试', path: '/learning/interview', status: 'available' },
+      { key: 'career-knowledge', label: '个人知识库', path: '/learning/knowledge', status: 'available' },
+      { key: 'learning-portfolio', label: '求职作品', path: '/learning/portfolio', status: 'available' }
+    ]
+  },
+  {
+    key: 'education',
+    label: '教学运营',
+    icon: <ReadOutlined />,
+    children: [
+      { key: 'learning-admin', label: '课程与运营', path: '/learning/admin', status: 'available', needsManagement: true }
     ]
   },
   {
@@ -205,7 +221,7 @@ export const navModules: NavModule[] = [
       { key: 'admin-workspaces', label: '项目空间', path: '/admin/workspaces', status: 'available', requiredRole: 'admin' },
       { key: 'admin-grants', label: '资源授权', path: '/admin/grants', status: 'available', requiredRole: 'admin' },
       { key: 'admin-settings', label: '系统配置', path: '/admin/settings', status: 'available', requiredRole: 'admin' },
-      { key: 'system-preferences', label: '个人偏好', path: '/settings', status: 'available' },
+      { key: 'learning-mcp', label: 'MCP 调试台', path: '/learning/mcp', status: 'available', requiredRole: 'admin' },
       { key: 'system-navigation', label: '菜单配置', path: '/settings/navigation', status: 'available', requiredRole: 'admin' }
     ]
   }
@@ -240,31 +256,105 @@ function byOrder(keys: string[] | undefined) {
  * 2. 模块与二级项各自按配置顺序排序，未出现在顺序表里的保持原始相对次序。
  * 3. 过滤掉隐藏项、角色不可见项，以及没有任何可见二级项的模块。
  */
-/** 构建期回滚开关：VITE_LEARNER_IA=false 时退回企业全量菜单。 */
+/** 兼容旧部署的菜单设置，把可访问的专业入口也放在学习工作区。 */
 const LEARNER_IA_ENABLED = import.meta.env.VITE_LEARNER_IA !== 'false'
 
-/** 学习者视图保留的一级菜单；其余企业职能折叠进「平台管理」。 */
-const LEARNER_MODULE_KEYS = new Set(['learning', 'development', 'assets', 'ai', 'career'])
+const LEARNER_MODULE_KEYS = new Set(['learning', 'practice', 'career'])
+const learningModules = navModules.filter((module) => LEARNER_MODULE_KEYS.has(module.key))
+const platformModules = navModules.filter((module) => !LEARNER_MODULE_KEYS.has(module.key))
 
-export function resolveNavigation(role: UserRole, config: NavigationConfig): NavModule[] {
+export function workspaceOfModule(key: string): 'learning' | 'platform' {
+  return LEARNER_MODULE_KEYS.has(key) ? 'learning' : 'platform'
+}
+
+export interface NavigationAccess {
+  resources: readonly string[]
+  manage: boolean
+}
+
+const RESOURCE_BY_ITEM: Record<string, readonly string[]> = {
+  'integration-sources': ['datasource'],
+  'integration-sync': ['datasource', 'ingestion_task'],
+  'integration-tasks': ['ingestion_task'],
+  'development-sql': ['datasource'],
+  'development-spark': ['workflow_task'],
+  'development-flink': ['workflow_task'],
+  'development-workflows': ['workflow_task'],
+  'development-scheduling': ['workflow_task'],
+  'development-releases': ['workflow_task'],
+  'modeling-domains': ['domain'],
+  'modeling-dimensions': ['dimension'],
+  'modeling-metrics': ['metric'],
+  'modeling-logical': ['model'],
+  'modeling-physical': ['table'],
+  'modeling-reviews': ['model', 'metric', 'dimension'],
+  'modeling-dependencies': ['model', 'metric', 'dimension'],
+  'governance-metadata': ['table'],
+  'governance-standards': ['data_standard'],
+  'governance-quality': ['quality_rule'],
+  'governance-quality-trend': ['quality_rule'],
+  'governance-lineage': ['table'],
+  'governance-field-lineage': ['field'],
+  'governance-classification': ['governance_policy'],
+  'governance-issues': ['governance_policy'],
+  'assets-catalog': ['table', 'metric', 'dataset', 'data_service'],
+  'assets-tables': ['table'],
+  'assets-datasets': ['dataset'],
+  'assets-metrics': ['metric'],
+  'assets-tags': ['table'],
+  'assets-apis': ['data_service'],
+  'assets-products': ['data_service'],
+  'assets-subscriptions': ['data_service'],
+  'assets-authorization': ['data_service'],
+  'analytics-query': ['datasource', 'dataset'],
+  'analytics-dashboards': ['dashboard'],
+  'analytics-history': ['datasource', 'dataset'],
+  'ai-chatbi': ['table', 'metric'],
+  'operations-tasks': ['workflow_task'],
+  'operations-query-audit': ['query_audit']
+}
+
+const platformItemKeys = new Set(platformModules.flatMap((module) => module.children.map((child) => child.key)))
+
+export function canOpenPlatformItem(item: NavChild, role: UserRole, access: NavigationAccess): boolean {
+  if (item.needsManagement) return access.manage
+  if (role === 'admin') return true
+  if (item.requiredRole) return false
+  if (item.key.startsWith('workbench-') || item.key === 'ai-assistant') {
+    return access.manage || access.resources.length > 0
+  }
+  return RESOURCE_BY_ITEM[item.key]?.some((resource) => access.resources.includes(resource)) ?? false
+}
+
+export function matchPlatformItem(pathname: string) {
+  return findChildIn(platformModules, pathname)
+}
+
+export function resolveNavigation(role: UserRole, config: NavigationConfig,
+  access: NavigationAccess = { resources: [], manage: role === 'admin' },
+  workspace: 'learning' | 'platform' = role === 'admin' ? 'platform' : 'learning'): NavModule[] {
   const hiddenModules = new Set(config.hiddenModules)
   const hiddenItems = new Set(config.hiddenItems)
+  const candidates = allNavChildren()
+  const moduleOf = new Map(navModules.flatMap((module) => module.children.map((child) => [child.key, module.key] as const)))
 
   const visibleChildren = (moduleKey: string) => {
-    const overrides = config.itemModule
     const rank = byOrder(config.itemOrder[moduleKey])
-    return allNavChildren()
+    const platform = !LEARNER_MODULE_KEYS.has(moduleKey)
+    return candidates
       .filter((child) => {
-        if (child.status !== 'available') return false
-        if (child.requiredRole && child.requiredRole !== role) return false
-        if (hiddenItems.has(child.key)) return false
-        return (overrides[child.key] ?? defaultModuleOf(child.key)) === moduleKey
+        if (child.status !== 'available' || hiddenItems.has(child.key)) return false
+        if (platform !== platformItemKeys.has(child.key)) return false
+        if (platform && !canOpenPlatformItem(child, role, access)) return false
+        const destination = config.itemModule[child.key]
+        const sameWorkspace = destination && LEARNER_MODULE_KEYS.has(destination) === !platform
+        return (sameWorkspace ? destination : moduleOf.get(child.key)) === moduleKey
       })
       .sort((a, b) => rank(a.key) - rank(b.key))
   }
 
   const order = byOrder(config.moduleOrder)
-  const modules = navModules
+  const configured = (modules: NavModule[]) => modules
     .filter((module) => {
       if (hiddenModules.has(module.key)) return false
       if (module.defaultVisible === false && !config.visibleModules.includes(module.key)) return false
@@ -275,33 +365,9 @@ export function resolveNavigation(role: UserRole, config: NavigationConfig): Nav
     .map((module) => ({ ...module, children: visibleChildren(module.key) }))
     .filter((module) => module.children.length > 0)
 
-  if (role === 'admin' || !LEARNER_IA_ENABLED) return modules
-
-  // 学习者视图：只保留学习闭环相关的一级菜单，企业职能收进「平台管理」，
-  // 避免十一个一级菜单把学习入口淹没。隐藏不等于禁用，直接 URL 仍可达。
-  const learnerModules = modules
-    .filter((module) => LEARNER_MODULE_KEYS.has(module.key))
-    .map((module) => (module.learnerLabel ? { ...module, label: module.learnerLabel } : module))
-  const enterpriseModules = modules.filter(
-    (module) => !LEARNER_MODULE_KEYS.has(module.key) && module.key !== 'admin'
-  )
-  if (enterpriseModules.length === 0) return learnerModules
-
-  const platform: NavModule = {
-    key: 'platform-management',
-    label: '平台管理',
-    icon: <AppstoreOutlined />,
-    children: [
-      ...enterpriseModules.map((module) => ({
-        key: `platform-${module.key}`,
-        label: module.label,
-        path: firstAvailablePath(module, role),
-        status: 'available' as NavStatus
-      })),
-      { key: 'platform-preferences', label: '个人偏好', path: '/settings', status: 'available' as NavStatus }
-    ]
-  }
-  return [...learnerModules, platform]
+  if (workspace === 'platform') return configured(platformModules)
+  const learning = configured(learningModules)
+  return LEARNER_IA_ENABLED ? learning : [...learning, ...configured(platformModules)]
 }
 
 /** 按路径最长前缀匹配二级项（不依赖 URL 首段，兼容二级项改归属）。 */
@@ -309,8 +375,9 @@ export function findChildIn(modules: NavModule[], pathname: string): { module: N
   let best: { module: NavModule; child: NavChild } | undefined
   for (const module of modules) {
     for (const child of module.children) {
-      if (pathname === child.path || pathname.startsWith(child.path + '/')) {
-        if (!best || child.path.length > best.child.path.length) best = { module, child }
+      const prefix = child.routePrefix ?? child.path
+      if (pathname === child.path || (!child.exact && pathname.startsWith(prefix + '/'))) {
+        if (!best || prefix.length > (best.child.routePrefix ?? best.child.path).length) best = { module, child }
       }
     }
   }
@@ -418,7 +485,7 @@ export function normalizeNavigationConfig(value: unknown): NavigationConfig {
   const itemOrder: Record<string, string[]> = {}
   for (const module of navModules) {
     const incoming = Array.isArray(raw.itemOrder?.[module.key]) ? raw.itemOrder![module.key] : []
-    const known = new Set(module.children.map((child) => child.key))
+    const known = new Set(allNavChildren().map((child) => child.key))
     itemOrder[module.key] = [
       ...incoming.filter((key) => known.has(key)),
       ...module.children.map((child) => child.key).filter((key) => !incoming.includes(key))
@@ -437,7 +504,11 @@ export function normalizeNavigationConfig(value: unknown): NavigationConfig {
   const itemModule: Record<string, string> = {}
   if (raw.itemModule && typeof raw.itemModule === 'object') {
     for (const [childKey, moduleKey] of Object.entries(raw.itemModule)) {
-      if (typeof moduleKey === 'string' && knownModules.has(moduleKey)) itemModule[childKey] = moduleKey
+      const origin = defaultModuleOf(childKey)
+      if (typeof moduleKey === 'string' && knownModules.has(moduleKey) && origin
+        && workspaceOfModule(origin) === workspaceOfModule(moduleKey)) {
+        itemModule[childKey] = moduleKey
+      }
     }
   }
 

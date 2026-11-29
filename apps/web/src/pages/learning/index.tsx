@@ -17,14 +17,13 @@ import {
   getLearningPath,
   getProgress,
   listLearningPaths,
-  listProjects,
   type LearningPathDetail,
   type LearningPathSummary,
-  type ProgressView,
-  type ProjectView
+  type ProgressView
 } from '@/api/learning'
 import { formatDateTime } from '@/utils/format'
 import { ErrorState } from '@/components/FeedbackState'
+import { readActivePath, saveActivePath } from './activePath'
 
 const statusMeta: Record<string, { label: string; tone: 'success' | 'warning' | 'neutral' }> = {
   passed: { label: '已通过', tone: 'success' },
@@ -32,41 +31,31 @@ const statusMeta: Record<string, { label: string; tone: 'success' | 'warning' | 
   not_started: { label: '未开始', tone: 'neutral' }
 }
 
-const ACTIVE_PATH_STORAGE_KEY = 'aetheris.learning.activePath'
-
-function readStoredPathCode(): string {
-  try {
-    return localStorage.getItem(ACTIVE_PATH_STORAGE_KEY) ?? ''
-  } catch {
-    return ''
-  }
-}
-
-export default function LearningCenterPage() {
+export default function LearningCenterPage({ tasks = false }: { tasks?: boolean }) {
   const { message } = App.useApp()
   const navigate = useNavigate()
   const [paths, setPaths] = useState<LearningPathSummary[]>([])
-  const [activePathCode, setActivePathCode] = useState(readStoredPathCode)
+  const [activePathCode, setActivePathCode] = useState(readActivePath)
   const [labFilter, setLabFilter] = useState<'all' | 'todo' | 'passed'>('all')
   const [detail, setDetail] = useState<LearningPathDetail | null>(null)
   const [progress, setProgress] = useState<ProgressView | null>(null)
-  const [projects, setProjects] = useState<ProjectView[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string>()
   const [detailLoading, setDetailLoading] = useState(false)
+  const [detailError, setDetailError] = useState(false)
+  const [detailRevision, updateDetails] = useState(0)
 
   const refresh = useCallback(async () => {
     setLoading(true)
     try {
-      const [list, progressData, projectList] = await Promise.all([
+      const [list, progressData] = await Promise.all([
         listLearningPaths(),
-        getProgress(),
-        listProjects()
+        getProgress()
       ])
       setLoadError(undefined)
       setPaths(list)
       setProgress(progressData)
-      setProjects(projectList)
+      updateDetails((revision) => revision + 1)
       // 首次进入或当前路径已下线时，回落到第一条路径。
       setActivePathCode((current) =>
         current && list.some((item) => item.code === current) ? current : list[0]?.code ?? ''
@@ -88,7 +77,7 @@ export default function LearningCenterPage() {
   const activePath = paths.find((item) => item.code === activePathCode) ?? paths[0]
   const activeCode = activePath?.code ?? ''
   const skills = progress?.skills ?? []
-  const modules = detail?.modules ?? []
+  const modules = useMemo(() => detail?.code === activeCode ? detail.modules : [], [detail, activeCode])
   const visibleModules = useMemo(() => {
     if (labFilter === 'all') return modules
     return modules
@@ -105,23 +94,20 @@ export default function LearningCenterPage() {
     if (!activeCode) return
     let active = true
     setDetailLoading(true)
+    setDetailError(false)
+    setDetail(null)
     getLearningPath(activeCode)
       .then((data) => { if (active) setDetail(data) })
       .catch(() => {
-        if (active) message.error({ content: '路径详情加载失败', key: 'learning-path-detail-error' })
+        if (active) setDetailError(true)
       })
       .finally(() => { if (active) setDetailLoading(false) })
     return () => { active = false }
-  }, [activeCode, message])
+  }, [activeCode, detailRevision])
 
   // 记住岗位路径选择：进入任务再返回时保持同一路径，而不是回落到第一条。
   useEffect(() => {
-    if (!activeCode) return
-    try {
-      localStorage.setItem(ACTIVE_PATH_STORAGE_KEY, activeCode)
-    } catch {
-      // 隐私模式禁止写入时忽略。
-    }
+    if (activeCode) saveActivePath(activeCode)
   }, [activeCode])
 
   /** 继续学习：跳到第一个还没通过的任务，全部通过时回到第一个任务复习。 */
@@ -143,10 +129,12 @@ export default function LearningCenterPage() {
   return (
     <>
       <PageHeader
-        description="以企业真实任务为主线：读需求、看元数据、写 SQL、跑真实执行、拿可追溯评分。左侧是课程路径，右侧是你的能力证据。"
+        title={tasks ? '实训任务' : '岗位路径'}
+        description={tasks ? '按岗位筛选任务，提交结果并查看判分记录。' : '查看各岗位的能力目标、课程模块和学习进度。'}
         extra={(
           <Space size={8}>
             <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void refresh()}>刷新</Button>
+            {!tasks && <Button onClick={() => navigate('/learning/tasks')}>浏览实训任务</Button>}
             {nextLab && (
               <Button
                 type="primary"
@@ -171,22 +159,22 @@ export default function LearningCenterPage() {
       )}
 
       <Row gutter={12} className="stat-row">
-        <Col span={8}>
+        <Col xs={24} sm={8}>
           <StatCard
             title="已完成任务"
             value={`${progress?.completed ?? 0} / ${progress?.total ?? 0}`}
             icon={<CheckCircleOutlined />}
           />
         </Col>
-        <Col span={8}>
+        <Col xs={24} sm={8}>
           <StatCard
-            title="平均得分"
+            title="通过任务均分"
             value={`${progress?.averageScore ?? 0} 分`}
             icon={<TrophyOutlined />}
             tone="green"
           />
         </Col>
-        <Col span={8}>
+        <Col xs={24} sm={8}>
           <StatCard
             title="已获凭证"
             value={`${progress?.credentials.length ?? 0} 项`}
@@ -198,15 +186,17 @@ export default function LearningCenterPage() {
 
       {/* align="top"：DataSurface 自带 height:100%，左右并排时不加限制会被拉到
           与最高一栏等高，右侧会出现大片空白边框。 */}
-      <Row gutter={16} align="top">
-        <Col span={16}>
+      <Row gutter={[16, 16]} align="top">
+        <Col xs={24} lg={16}>
           <DataSurface
             title={activePath?.title ?? '学习路径'}
             description={activePath?.description}
             extra={activePath ? <Tag>{activePath.level}</Tag> : null}
             label="学习路径详情"
           >
-            {(loading || detailLoading) && !detail ? (
+            {detailError ? (
+              <ErrorState title="路径详情加载失败" description="重新加载后可查看课程模块和任务。" onRetry={() => updateDetails((revision) => revision + 1)} />
+            ) : (loading || detailLoading) && !detail ? (
               <Skeleton active />
             ) : !activePath ? (
               <Empty description="还没有已发布的学习路径" />
@@ -232,7 +222,7 @@ export default function LearningCenterPage() {
                   </div>
                 </div>
 
-                <Space style={{ marginBottom: 12 }} size={8} wrap>
+                {tasks && <Space style={{ marginBottom: 12 }} size={8} wrap>
                   <Segmented
                     size="small"
                     value={labFilter}
@@ -244,11 +234,11 @@ export default function LearningCenterPage() {
                     ]}
                   />
                   <Typography.Text type="secondary">共 {visibleLabCount} 个任务</Typography.Text>
-                </Space>
+                </Space>}
 
                 <div className="learn-modules">
                   {visibleModules.length === 0 ? (
-                    <Empty description="没有符合筛选的任务" />
+                    <Empty description={tasks ? '没有符合筛选的任务' : '当前路径尚无课程模块'} />
                   ) : visibleModules.map((module) => (
                     <section className="learn-module" key={module.code} aria-label={module.title}>
                       <header className="learn-module-head">
@@ -262,7 +252,7 @@ export default function LearningCenterPage() {
                         ) : null}
                       </header>
                       {module.objective && <p className="learn-module-objective">{module.objective}</p>}
-                      <div className="learn-lab-list">
+                      {tasks && <div className="learn-lab-list">
                         {module.labs.map((lab) => {
                           const meta = statusMeta[lab.status] ?? statusMeta.not_started
                           return (
@@ -291,7 +281,7 @@ export default function LearningCenterPage() {
                             </button>
                           )
                         })}
-                      </div>
+                      </div>}
                     </section>
                   ))}
                 </div>
@@ -300,7 +290,7 @@ export default function LearningCenterPage() {
           </DataSurface>
         </Col>
 
-        <Col span={8}>
+        <Col xs={24} lg={8}>
           <DataSurface title="能力雷达" description="基于真实提交" label="能力雷达">
             {skills.length === 0 ? (
               <Empty description="完成第一个任务后生成能力画像" />
@@ -343,44 +333,6 @@ export default function LearningCenterPage() {
         )}
       </DataSurface>
 
-      <DataSurface title="端到端项目" description="把多个任务串成可交付成果" label="端到端项目">
-        {projects.length === 0 ? (
-          <Empty description="暂无项目" />
-        ) : (
-          <Row gutter={[12, 12]}>
-            {projects.map((project) => {
-              const percent = project.labCount === 0 ? 0 : Math.round((project.passedLabs / project.labCount) * 100)
-              return (
-                <Col xs={24} lg={12} xl={8} key={project.code}>
-                  {/* 用 div + role 而不是 button：进度条在 antd 里渲染成 div，
-                      button 只允许行内内容，套 div 属于无效 HTML。 */}
-                  <div
-                    className="learn-project"
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => navigate(`/learning/projects/${project.code}`)}
-                    onKeyDown={(event) => {
-                      if (event.key !== 'Enter' && event.key !== ' ') return
-                      event.preventDefault()
-                      navigate(`/learning/projects/${project.code}`)
-                    }}
-                  >
-                    <span className="learn-project-head">
-                      <strong>{project.title}</strong>
-                      <Tag>{project.level}</Tag>
-                    </span>
-                    {project.summary && <span className="learn-project-summary">{project.summary}</span>}
-                    <Progress percent={percent} showInfo={false} size="small" />
-                    <span className="learn-project-meta">
-                      {project.passedLabs}/{project.labCount} 个任务通过 · 交付物 {project.deliverables.length} 项
-                    </span>
-                  </div>
-                </Col>
-              )
-            })}
-          </Row>
-        )}
-      </DataSurface>
     </>
   )
 }

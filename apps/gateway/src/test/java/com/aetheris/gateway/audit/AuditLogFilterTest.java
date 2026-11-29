@@ -88,4 +88,21 @@ class AuditLogFilterTest {
 
         verify(client, never()).record(any());
     }
+
+    @Test
+    void recordsTheStatusWrittenByTheGatewayErrorHandler() {
+        var client = mock(AuditLogClient.class);
+        when(client.record(any())).thenReturn(Mono.empty());
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.post("/api/quality/rules").build());
+
+        new AuditLogFilter(client).filter(exchange, ignored -> Mono.error(new IllegalStateException("fixture")))
+                .onErrorResume(error -> {
+                    exchange.getResponse().setStatusCode(HttpStatus.BAD_GATEWAY);
+                    return exchange.getResponse().setComplete();
+                }).block();
+
+        var event = ArgumentCaptor.forClass(AuditEvent.class);
+        verify(client).record(event.capture());
+        assertEquals(502, event.getValue().statusCode());
+    }
 }

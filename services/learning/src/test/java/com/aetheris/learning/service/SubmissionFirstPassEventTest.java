@@ -34,8 +34,11 @@ class SubmissionFirstPassEventTest {
         repository = mock(LearningRepository.class);
         sandboxService = mock(SandboxService.class);
         gradingEngine = mock(GradingEngine.class);
+        var transactionManager = mock(org.springframework.transaction.PlatformTransactionManager.class);
+        when(transactionManager.getTransaction(any()))
+                .thenReturn(new org.springframework.transaction.support.SimpleTransactionStatus());
         service = new SubmissionService(repository, sandboxService, gradingEngine,
-                mock(ProgressService.class), new LearningProperties());
+                mock(ProgressService.class), new LearningProperties(), transactionManager);
 
         lab = new LearningModels.LabRecord(1L, "de-l1-01", "de-m1", "第一条查询", "L1", "easy", "SQL",
                 "summary", "scenario", "objective", List.of(),
@@ -62,7 +65,7 @@ class SubmissionFirstPassEventTest {
 
         service.submit(1L, "alice", "de-l1-01", "SELECT order_id FROM orders_raw", null);
 
-        verify(repository).insertLearningEvent(eq(1L), eq("learner_first_lab_passed"),
+        verify(repository).insertFirstPassEvent(eq(1L),
                 eq("de-basic"), eq("de-l1-01"), anyString());
     }
 
@@ -72,7 +75,7 @@ class SubmissionFirstPassEventTest {
 
         service.submit(1L, "alice", "de-l1-01", "SELECT order_id FROM orders_raw", null);
 
-        verify(repository, never()).insertLearningEvent(eq(1L), eq("learner_first_lab_passed"),
+        verify(repository, never()).insertFirstPassEvent(eq(1L),
                 any(), any(), any());
     }
 }

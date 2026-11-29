@@ -122,7 +122,24 @@ public class PermissionDecisionService {
         if (user == null || !"active".equals(user.getStatus())) {
             return new Visibility(Mode.IDS, List.of());
         }
+        return visibility(user, loadGrants(user.getId()), resourceType, action);
+    }
+
+    /** 导航仅获得资源类型，具体数据与操作仍由各业务服务判断。 */
+    public Set<String> navigationResources(String username) {
+        AuthUser user = authUserService.findByUsername(username).orElse(null);
+        if (user == null || !"active".equals(user.getStatus())) return Set.of();
         List<ScopedGrant> grants = loadGrants(user.getId());
+        Set<String> resourceTypes = new HashSet<>();
+        RbacConstants.SERVICE_RESOURCES.values().forEach(resourceTypes::addAll);
+        resourceTypes.add("query_audit");
+        return resourceTypes.stream().filter(type -> java.util.stream.Stream.of("view", "query").anyMatch(action -> {
+            Visibility hint = visibility(user, grants, type, action);
+            return hint.mode() != Mode.IDS || !hint.ids().isEmpty();
+        })).collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+
+    private Visibility visibility(AuthUser user, List<ScopedGrant> grants, String resourceType, String action) {
         if (systemRoleAllows(user.getRole(), resourceType, action)) return new Visibility(Mode.ALL, List.of());
         List<String> chain = RbacConstants.lineage(resourceType);
         String root = chain.get(chain.size() - 1);

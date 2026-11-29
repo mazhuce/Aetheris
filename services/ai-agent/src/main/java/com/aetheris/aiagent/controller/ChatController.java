@@ -98,7 +98,8 @@ public class ChatController {
             HttpServletRequest servletRequest,
             @Valid @RequestBody ChatRequest request) {
         ChatOwner actor=owner(servletRequest);
-        ChatRequest snapshot=new ChatRequest(request.conversationId(),List.copyOf(request.messages()),request.dataMode(),request.mode(),request.context());
+        ChatRequest snapshot = new ChatRequest(request.conversationId(), List.copyOf(request.messages()),
+                request.dataMode(), request.mode(), request.context(), request.studyMaterial());
         return requestExecutor.submit(servletRequest,request.conversationId(),()->chat(actor,snapshot));
     }
 
@@ -119,7 +120,10 @@ public class ChatController {
         }
 
         try {
-            LlmReply reply = chatService.chat(owner, conversation, request.messages(), request.isDataMode(), request.isExpert(), request.context());
+            LlmReply reply = request.isInterview()
+                    ? chatService.interview(owner, conversation, request.messages(), request.context(), request.studyMaterial())
+                    : chatService.chat(owner, conversation, request.messages(), request.isDataMode(),
+                            request.isExpert(), request.context(), request.studyMaterial());
             Map<String, Object> body = assistant(reply.content(), request.conversationId());
             body.put("model", reply.model());
             attachUsage(body,reply);

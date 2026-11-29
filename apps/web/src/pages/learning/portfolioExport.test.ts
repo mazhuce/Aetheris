@@ -43,7 +43,7 @@ describe('portfolio export', () => {
     expect(markdown).toContain('| SQL 基础 | L1 | 2/2 | 92 |')
     expect(markdown).toContain('| 数据分析师入门 | 支付成功率日报 | L1 | 90 |')
     expect(markdown).toContain('订单分析项目')
-    expect(markdown).toContain('交付物：结业看板、口径说明')
+    expect(markdown).toContain('项目交付要求：结业看板、口径说明')
     expect(markdown).toContain('SQL 数据分析入门')
     expect(markdown).toContain('不代表企业部署、第三方认证或雇佣承诺')
     expect(markdown).not.toMatch(/password|token|cookie/i)

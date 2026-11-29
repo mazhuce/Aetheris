@@ -34,6 +34,7 @@ class QueryHistoryOwnershipRegressionTest {
     private final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
     private final AtomicLong liveUid = new AtomicLong(42), liveAv = new AtomicLong(3);
     private final JdbcService queries = mock(JdbcService.class);
+    private final AuthPermissionClient permissions = mock(AuthPermissionClient.class);
     private Connection keeper;
     private SqlSession session;
     private JdbcTemplate jdbc;
@@ -58,9 +59,9 @@ class QueryHistoryOwnershipRegressionTest {
         var factory = new MybatisSqlSessionFactoryBean(); factory.setDataSource(database); factory.setConfiguration(configuration); factory.afterPropertiesSet();
         session = Objects.requireNonNull(factory.getObject()).openSession(true);
         var history = new QueryHistoryService(session.getMapper(QueryHistoryMapper.class));
-        var permissions = mock(AuthPermissionClient.class);
         when(permissions.check(anyString(), anyString(), nullable(Long.class), anyString(), anyMap()))
                 .thenReturn(new AuthPermissionClient.Access(true, "fixture", true));
+        when(permissions.checkBatchStrict(eq("alice"), eq("datasource"), eq("query"), anyMap())).thenReturn(Set.of(7L));
         var security = new MetadataSecurity(permissions);
         var sources = mock(DataSourceService.class); var source = new DataSource();
         source.setId(7L); source.setName("Business source"); source.setStatus("active");
@@ -126,6 +127,29 @@ class QueryHistoryOwnershipRegressionTest {
         var response = query(42, 3, 502);
         assertFalse(response.getContentAsString().contains("driver-secret-canary"));
         assertFalse(Objects.requireNonNull(jdbc.queryForObject("SELECT error_message FROM metadata.adhoc_query_history", String.class)).contains("driver-secret-canary"));
+    }
+
+    @Test void queryTextRequiresCurrentDatasourcePermissionWhileTheRecordRemains() throws Exception {
+        query(42, 3, 200);
+        when(permissions.checkBatchStrict("alice", "datasource", "query", Map.of(7L, Map.of()))).thenReturn(Set.of());
+        var response = mvc.perform(get("/api/metadata/query-history")
+                .header("X-Aetheris-User-Proof", token(42, 3))).andReturn().getResponse();
+        assertEquals(200, response.getStatus());
+        assertEquals("no-store", response.getHeader("Cache-Control"));
+        var entry = json.readTree(response.getContentAsString()).get(0);
+        assertEquals(7, entry.path("datasourceId").asInt());
+        assertTrue(entry.path("sqlText").isNull() || entry.path("sqlText").isMissingNode());
+        assertEquals(1, count());
+    }
+
+    @Test void permissionServiceErrorDoesNotReturnSql() throws Exception {
+        query(42, 3, 200);
+        when(permissions.checkBatchStrict(anyString(), eq("datasource"), eq("query"), anyMap()))
+                .thenThrow(new MetadataSecurity.PermissionServiceUnavailableException("权限服务暂时不可用"));
+        var response = mvc.perform(get("/api/metadata/query-history")
+                .header("X-Aetheris-User-Proof", token(42, 3))).andReturn().getResponse();
+        assertEquals(503, response.getStatus());
+        assertFalse(response.getContentAsString().contains(PRIVATE_SQL));
     }
 
     @Test void legacyDriverErrorIsHiddenWhileOwnSqlRemainsReusable() throws Exception {

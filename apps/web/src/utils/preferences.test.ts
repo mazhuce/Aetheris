@@ -40,7 +40,7 @@ describe('system preferences', () => {
     expect(readPreferences()).toEqual(DEFAULT_PREFERENCES)
   })
 
-  it('旧的学习路径默认首页迁移为数据概览', () => {
+  it('旧的学习路径默认首页迁移为学习首页', () => {
     localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ homePath: '/learning' }))
     expect(readPreferences().homePath).toBe('/learning/overview')
   })

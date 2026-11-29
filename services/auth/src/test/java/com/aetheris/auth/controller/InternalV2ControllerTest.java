@@ -36,6 +36,17 @@ class InternalV2ControllerTest {
     jakarta.validation.ValidatorFactory validators;
     MockMvc mvc;
     final java.util.concurrent.atomic.AtomicReference<Exception> chainFailure=new java.util.concurrent.atomic.AtomicReference<>();
+
+    @Test void refusesToReturnDecisionAfterAccountChanges() throws Exception {
+        var account = users.findByUsername("alice").orElseThrow();
+        when(decisions.allowedIds(eq("alice"),eq("table"),eq("query"),anyMap())).thenAnswer(call -> {
+            account.setAccessVersion(4L);
+            return Set.of(7L);
+        });
+        mvc.perform(signed("permissions/check-batch","auth.permission.batch",
+                "{\"resourceType\":\"table\",\"action\":\"query\",\"items\":[{\"resourceId\":7}]}",resourceUser()))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.allowedIds").doesNotExist());
+    }
     @BeforeEach void setup() {
         validators=Validation.buildDefaultValidatorFactory();
         build();

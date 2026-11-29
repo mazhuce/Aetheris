@@ -259,14 +259,14 @@ public class LearningRepository {
     public Map<String, AttemptRow> bestAttempts(long uid, String pathCode) {
         Map<String, AttemptRow> result = new java.util.HashMap<>();
         jdbc.query("""
-                SELECT s.lab_code, MAX(COALESCE(s.score, 0)) AS best_score,
+                SELECT s.lab_code, COALESCE(MAX(s.score) FILTER (WHERE s.passed), MAX(s.score), 0) AS best_score,
                        BOOL_OR(COALESCE(s.passed, false)) AS passed,
-                       (ARRAY_AGG(s.status ORDER BY s.created_at DESC))[1] AS last_status
+                       (ARRAY_AGG(s.status ORDER BY s.created_at DESC, s.id DESC))[1] AS last_status
                   FROM learning.submission s
                   JOIN learning.lab l ON l.code = s.lab_code
                   JOIN learning.course_module m ON m.code = l.module_code
                   JOIN learning.course c ON c.code = m.course_code
-                 WHERE s.learner_uid = ? AND c.path_code = ?
+                 WHERE s.learner_uid = ? AND c.path_code = ? AND l.status = 'published'
                  GROUP BY s.lab_code
                 """, rs -> {
             result.put(rs.getString("lab_code"), new AttemptRow(rs.getString("lab_code"),
@@ -278,12 +278,12 @@ public class LearningRepository {
     public Map<String, AttemptRow> bestAttemptsByProject(long uid, String projectCode) {
         Map<String, AttemptRow> result = new java.util.HashMap<>();
         jdbc.query("""
-                SELECT s.lab_code, MAX(COALESCE(s.score, 0)) AS best_score,
+                SELECT s.lab_code, COALESCE(MAX(s.score) FILTER (WHERE s.passed), MAX(s.score), 0) AS best_score,
                        BOOL_OR(COALESCE(s.passed, false)) AS passed,
-                       (ARRAY_AGG(s.status ORDER BY s.created_at DESC))[1] AS last_status
+                       (ARRAY_AGG(s.status ORDER BY s.created_at DESC, s.id DESC))[1] AS last_status
                   FROM learning.submission s
                   JOIN learning.lab l ON l.code = s.lab_code
-                 WHERE s.learner_uid = ? AND l.project_code = ?
+                 WHERE s.learner_uid = ? AND l.project_code = ? AND l.status = 'published'
                  GROUP BY s.lab_code
                 """, rs -> {
             result.put(rs.getString("lab_code"), new AttemptRow(rs.getString("lab_code"),
@@ -433,7 +433,21 @@ public class LearningRepository {
     }
 
     public void markSubmissionError(long id) {
-        jdbc.update("UPDATE learning.submission SET status = 'error', graded_at = now() WHERE id = ?", id);
+        jdbc.update("UPDATE learning.submission SET status = 'error', graded_at = now() WHERE id = ? AND status = 'grading'", id);
+    }
+
+    public void lockLearnerGrades(long uid) {
+        jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection -> {
+            try (var settings = connection.createStatement()) {
+                settings.execute("SET LOCAL lock_timeout = '8s'");
+            }
+            try (var statement = connection.prepareStatement(
+                    "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(?, 0))")) {
+                statement.setString(1, "learning.grades." + uid);
+                statement.execute();
+            }
+            return null;
+        });
     }
 
     public void upsertProgress(long uid, String skillCode, String status, int score, String labCode) {
@@ -544,7 +558,7 @@ public class LearningRepository {
     public int countActiveMediumSandboxes(long excludeUid) {
         Integer count = jdbc.queryForObject("""
                 SELECT COUNT(DISTINCT learner_uid) FROM learning.sandbox_instance
-                 WHERE status = 'active' AND COALESCE(tier, 'light') = 'medium' AND learner_uid <> ?
+                 WHERE status = 'active' AND expires_at > now() AND tier = 'medium' AND learner_uid <> ?
                 """, Integer.class, excludeUid);
         return count == null ? 0 : count;
     }
@@ -893,6 +907,17 @@ public class LearningRepository {
                 INSERT INTO learning.learning_event (learner_uid, event, path_code, lab_code, payload)
                 VALUES (?, ?, ?, ?, CAST(? AS jsonb))
                 """, uid, event, pathCode, labCode, payloadJson);
+    }
+
+    /** Called with the learner's grading transaction lock held. */
+    public void insertFirstPassEvent(long uid, String pathCode, String labCode, String payloadJson) {
+        jdbc.update("""
+                INSERT INTO learning.learning_event (learner_uid, event, path_code, lab_code, payload)
+                SELECT ?, 'learner_first_lab_passed', ?, ?, CAST(? AS jsonb)
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM learning.learning_event WHERE learner_uid = ? AND event = 'learner_first_lab_passed'
+                )
+                """, uid, pathCode, labCode, payloadJson, uid);
     }
 
     public java.util.List<java.util.Map<String, Object>> learningEventSummary(int days) {

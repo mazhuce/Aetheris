@@ -12,19 +12,19 @@ const keysOf = (modules: ReturnType<typeof resolveNavigation>) =>
   modules.flatMap((module) => module.children.map((child) => child.key))
 
 describe('navigation defaults', () => {
-  it('默认不占用顶栏的模块仍然保留二级项，可在菜单配置里重新打开', () => {
+  it('工作台属于数据工作区', () => {
     const modules = resolveNavigation('viewer', defaultNavigationConfig())
     expect(modules.some((module) => module.key === 'workbench')).toBe(false)
 
     const workbench = navModules.find((module) => module.key === 'workbench')
-    expect(workbench?.defaultVisible).toBe(false)
+    expect(workbench?.children.map((child) => child.path)).toContain('/platform/overview')
     expect(workbench?.children.map((child) => child.path)).toContain('/workbench/todos')
   })
 
-  it('数据概览是学习中心的第一个二级项', () => {
+  it('学习首页是学习中心的第一个二级项', () => {
     const learning = navModules.find((module) => module.key === 'learning')
     expect(learning?.children[0]?.path).toBe('/learning/overview')
-    expect(learning?.children[0]?.label).toBe('数据概览')
+    expect(learning?.children[0]?.label).toBe('学习首页')
   })
 
   it('版本 1 的本地菜单顺序一次性迁移，把数据概览补到学习中心首位', () => {
@@ -61,20 +61,15 @@ describe('navigation defaults', () => {
 })
 
 describe('learner information architecture', () => {
-  it('viewer 只看到学习闭环入口，企业菜单折叠进平台管理', () => {
+  it('无平台授权的用户只有学习、项目和求职入口', () => {
     const modules = resolveNavigation('viewer', defaultNavigationConfig())
 
-    expect(modules[0].key).toBe('learning')
-    expect(modules.slice(0, -1).every((module) => ['learning', 'development', 'assets', 'ai', 'career'].includes(module.key))).toBe(true)
-    expect(modules.length).toBeLessThanOrEqual(6)
+    expect(modules.map((module) => module.key)).toEqual(['learning', 'practice', 'career'])
 
     const career = modules.find((module) => module.key === 'career')
     expect(career?.children.map((child) => child.path)).toContain('/learning/portfolio')
 
-    const platform = modules.find((module) => module.key === 'platform-management')
-    expect(platform).toBeDefined()
-    const labels = platform?.children.map((child) => child.label) ?? []
-    expect(labels).toEqual(expect.arrayContaining(['数据接入', '数据建模', '数据治理', '数据分析', '运维中心', '个人偏好']))
+    expect(career?.children.map((child) => child.path)).toEqual(['/learning/interview', '/learning/knowledge', '/learning/portfolio'])
   })
 
   it('viewer 不再看到运营工具，admin 仍可见', () => {
@@ -86,12 +81,23 @@ describe('learner information architecture', () => {
     expect(keysOf(admin)).toEqual(expect.arrayContaining(['learning-admin', 'learning-mcp']))
   })
 
-  it('学习者视图把数据开发显示为实训台，管理员视图保留原名', () => {
+  it('实训只使用学习任务路由，数据开发保留专业子目录', () => {
     const viewer = resolveNavigation('viewer', defaultNavigationConfig())
     const admin = resolveNavigation('admin', defaultNavigationConfig())
 
-    expect(viewer.find((module) => module.key === 'development')?.label).toBe('实训台')
+    expect(viewer.find((module) => module.key === 'practice')?.children.map((child) => child.path))
+      .toEqual(['/learning/projects', '/learning/tasks'])
     expect(admin.find((module) => module.key === 'development')?.label).toBe('数据开发')
+  })
+
+  it('授权账号保留多个能访问的二级页面，课程管理按管理授权单独判断', () => {
+    const modules = resolveNavigation('viewer', defaultNavigationConfig(), { resources: ['table'], manage: false }, 'platform')
+    expect(keysOf(modules)).toEqual(expect.arrayContaining(['governance-metadata', 'governance-lineage', 'assets-tables']))
+    expect(keysOf(modules)).not.toContain('development-sql')
+    expect(keysOf(modules)).not.toContain('learning-admin')
+    const manager = resolveNavigation('viewer', defaultNavigationConfig(), { resources: [], manage: true }, 'platform')
+    expect(keysOf(manager)).toContain('learning-admin')
+    expect(keysOf(manager)).not.toContain('admin-users')
   })
 })
 
@@ -146,19 +152,26 @@ describe('navigation overrides', () => {
 
   it('可以按 moduleOrder 调整一级顺序', () => {
     const config = defaultNavigationConfig()
-    config.moduleOrder = ['admin', 'learning', ...config.moduleOrder.filter((key) => key !== 'admin' && key !== 'learning')]
+    config.moduleOrder = ['admin', 'development', ...config.moduleOrder.filter((key) => key !== 'admin' && key !== 'development')]
 
     const modules = resolveNavigation('admin', config)
     expect(modules[0].key).toBe('admin')
-    expect(modules[1].key).toBe('learning')
+    expect(modules[1].key).toBe('development')
   })
 
-  it('默认隐藏的模块可以通过 visibleModules 放回顶栏', () => {
+  it('数据工作区默认有工作台', () => {
     const config = defaultNavigationConfig()
-    config.visibleModules = ['workbench']
-
     const modules = resolveNavigation('admin', config)
     expect(modules.some((module) => module.key === 'workbench')).toBe(true)
+  })
+
+  it('同一项不能通过本地配置移出原来的工作区', () => {
+    const config = defaultNavigationConfig()
+    config.itemModule = { 'assets-metrics': 'practice', 'career-interview': 'assets' }
+    const platform = resolveNavigation('admin', config)
+    const learning = resolveNavigation('admin', config, undefined, 'learning')
+    expect(platform.find((module) => module.key === 'assets')?.children.some((child) => child.key === 'assets-metrics')).toBe(true)
+    expect(learning.find((module) => module.key === 'career')?.children.some((child) => child.key === 'career-interview')).toBe(true)
   })
 })
 

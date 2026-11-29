@@ -53,7 +53,7 @@ public class LearningV2SecurityConfiguration {
         return new SignedHttpClient("learning", installation.workloadSigner(), installation.verifier(), Clock.systemUTC(),
                 TimePolicy.defaults(),
                 java.util.Map.of("auth", URI.create(environment.getRequiredProperty("aetheris.auth.base-url"))),
-                java.util.Map.of("auth", Set.of("auth.session.check")),
+                java.util.Map.of("auth", Set.of("auth.session.check", "auth.permission.manage")),
                 new SignedHttpClient.Limits(16_384, 8_192, 16, Duration.ofMillis(500), Duration.ofSeconds(2)));
     }
 
