@@ -192,6 +192,13 @@ export interface ProgressView {
   credentials: { id: number; type: string; title: string; issuedAt: string }[]
 }
 
+export type CourseProgressAction = 'visit' | 'read' | 'pass-check'
+
+export interface CourseProgressView {
+  lastLessonId: string | null
+  lessons: { lessonId: string; read: boolean; selfCheckPassed: boolean }[]
+}
+
 export interface HintView {
   level: number
   title: string
@@ -227,6 +234,12 @@ export const listAdminDatasets = () =>
   http.get<DatasetManifestView[]>('/api/learning/admin/datasets').then((res) => res.data)
 
 export const listLearningPaths = () => http.get<LearningPathSummary[]>('/api/learning/paths').then((res) => res.data)
+
+export const getCourseProgress = (signal?: AbortSignal) =>
+  http.get<CourseProgressView>('/api/learning/course-progress', { signal }).then((res) => res.data)
+
+export const saveCourseProgress = (lessonId: string, action: CourseProgressAction) =>
+  http.put<CourseProgressView>(`/api/learning/course-progress/${encodeURIComponent(lessonId)}`, { action }).then((res) => res.data)
 
 export const getLearningPath = (code: string) =>
   http.get<LearningPathDetail>(`/api/learning/paths/${code}`).then((res) => res.data)

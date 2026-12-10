@@ -2226,6 +2226,11 @@
   font-size: var(--font-table);
 }
 
+.learn-lab-requirements {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .learn-knowledge {
   display: grid;
   gap: var(--space-3);

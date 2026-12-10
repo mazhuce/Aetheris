@@ -59,6 +59,7 @@ export const navModules: NavModule[] = [
     icon: <ReadOutlined />,
     children: [
       { key: 'learning-overview', label: '学习首页', path: '/learning/overview', status: 'available' },
+      { key: 'learning-course', label: '课程教材', path: '/learning/course', status: 'available' },
       { key: 'learning-home', label: '岗位路径', path: '/learning', status: 'available', exact: true }
     ]
   },

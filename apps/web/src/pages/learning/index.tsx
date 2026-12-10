@@ -134,6 +134,7 @@ export default function LearningCenterPage({ tasks = false }: { tasks?: boolean 
         extra={(
           <Space size={8}>
             <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void refresh()}>刷新</Button>
+            {!tasks && <Button onClick={() => navigate('/learning/course')}>课程教材</Button>}
             {!tasks && <Button onClick={() => navigate('/learning/tasks')}>浏览实训任务</Button>}
             {nextLab && (
               <Button

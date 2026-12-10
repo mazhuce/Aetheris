@@ -16,13 +16,15 @@ vi.mock('@/api/learning', () => ({
   submitLab: vi.fn()
 }))
 
-function page() {
+function page(path = '/learning/labs/l1-sales') {
   return render(
-    <MemoryRouter initialEntries={['/learning/labs/l1-sales']}>
+    <MemoryRouter initialEntries={[path]}>
       <AntdApp>
         <Routes>
           <Route path="/learning/labs/:code" element={<LearningLabPage />} />
           <Route path="/learning/tasks" element={<h1>实训任务列表</h1>} />
+          <Route path="/learning/course/metrics" element={<h1>支付成功率教材</h1>} />
+          <Route path="/learning/projects/:code" element={<h1>实战项目详情</h1>} />
         </Routes>
       </AntdApp>
     </MemoryRouter>
@@ -44,6 +46,34 @@ const baseLab: api.LabDetail = {
 
 describe('learning lab request state', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it('returns to the originating textbook chapter from a course practice', async () => {
+    vi.mocked(api.getLab).mockResolvedValue({ ...baseLab, code: 'da-l1-01' })
+    vi.mocked(api.listSubmissions).mockResolvedValue([])
+    page('/learning/labs/da-l1-01?lesson=metrics')
+
+    fireEvent.click(await screen.findByRole('button', { name: /返回课程章节/ }))
+    expect(screen.getByRole('heading', { name: '支付成功率教材' })).toBeInTheDocument()
+  })
+
+  it('offers the matching textbook even when the exercise is opened outside the course', async () => {
+    vi.mocked(api.getLab).mockResolvedValue({ ...baseLab, code: 'da-l1-01' })
+    vi.mocked(api.listSubmissions).mockResolvedValue([])
+    page('/learning/labs/da-l1-01')
+
+    expect(await screen.findByRole('link', { name: '支付成功率与经营分析' }))
+      .toHaveAttribute('href', '/learning/course/metrics')
+    expect(screen.getByRole('button', { name: /返回实训任务/ })).toBeInTheDocument()
+  })
+
+  it('returns a project exercise to its own project', async () => {
+    vi.mocked(api.getLab).mockResolvedValue({ ...baseLab, code: 'dg-l1-03', projectCode: 'proj-quality' })
+    vi.mocked(api.listSubmissions).mockResolvedValue([])
+    page('/learning/labs/dg-l1-03?project=proj-quality&lesson=quality')
+
+    fireEvent.click(await screen.findByRole('button', { name: /返回实战项目/ }))
+    expect(screen.getByRole('heading', { name: '实战项目详情' })).toBeInTheDocument()
+  })
 
   it('shows a retryable error instead of "task not found" when loading fails', async () => {
     vi.mocked(api.getLab).mockRejectedValue(new Error('learning service down'))
@@ -116,11 +146,19 @@ describe('learning lab request state', () => {
     expect(await screen.findByRole('heading', { name: '实训任务列表' })).toBeInTheDocument()
   })
   it('renders the rule hint returned by the service', async () => {
-    vi.mocked(api.getLab).mockResolvedValue(baseLab)
+    vi.mocked(api.getLab).mockResolvedValue({
+      ...baseLab,
+      steps: [{ title: '看订单状态', detail: '先核对哪些状态算有效订单。' }]
+    })
     vi.mocked(api.listSubmissions).mockResolvedValue([])
     vi.mocked(api.requestHint).mockResolvedValue({ level: 1, title: '方向提示', message: '先确认过滤条件', lastHint: false })
     page()
 
+    const prompt = await screen.findByRole('region', { name: '题目要求' })
+    expect(within(prompt).getByText('只输出有效订单的金额')).toBeVisible()
+    expect(within(prompt).queryByText('先核对哪些状态算有效订单。')).not.toBeInTheDocument()
+    fireEvent.click(within(prompt).getByRole('button', { name: /解题提示/ }))
+    expect(within(prompt).getByText('先核对哪些状态算有效订单。')).toBeVisible()
     fireEvent.click(await screen.findByRole('button', { name: /获取提示/ }))
     expect(await screen.findByText('先确认过滤条件')).toBeInTheDocument()
   })
@@ -146,20 +184,23 @@ describe('learning lab request state', () => {
     expect(screen.getByText('规则导师（未配置大模型）')).toBeInTheDocument()
   })
   it('shows grading hints when the submission does not pass', async () => {
-    vi.mocked(api.getLab).mockResolvedValue(baseLab)
+    vi.mocked(api.getLab).mockResolvedValue({ ...baseLab, code: 'da-l1-01' })
     vi.mocked(api.listSubmissions).mockResolvedValue([])
     vi.mocked(api.submitLab).mockResolvedValue({
-      id: 2, labCode: 'l1-sales', attempt: 1, status: 'graded', score: 40, passed: false,
+      id: 2, labCode: 'da-l1-01', attempt: 1, status: 'graded', score: 40, passed: false,
       gradedAt: '2026-11-17T10:00:00Z',
       result: { score: 40, passed: false, summary: '结果与标准答案不一致', items: [],
         sampleColumns: [], sampleRows: [], hints: ['先确认过滤条件'] }
     })
-    page()
+    page('/learning/labs/da-l1-01?lesson=metrics')
 
     fireEvent.click(await screen.findByRole('button', { name: /提交判分/ }))
 
     expect(await screen.findByText(/得分 40 · 未通过/)).toBeInTheDocument()
     expect(screen.getByText('先确认过滤条件')).toBeInTheDocument()
+    const result = screen.getByRole('region', { name: '判分结果' })
+    fireEvent.click(within(result).getByRole('link', { name: '复习教材 · 支付成功率与经营分析' }))
+    expect(await screen.findByRole('heading', { name: '支付成功率教材' })).toBeInTheDocument()
   })
   it('marks write tasks and shows the reset warning', async () => {
     vi.mocked(api.getLab).mockResolvedValue({ ...baseLab, code: 'de-l2-08', taskType: 'SQL_WRITE', title: '写任务示例' })

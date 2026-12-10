@@ -98,6 +98,34 @@ class TutorServiceTest {
     }
 
     @Test
+    void hintStartsWithTheExerciseAuthorsGuidance() {
+        var hint = tutorService.hint(17L, lab.code());
+
+        assertThat(hint.level()).isEqualTo(1);
+        assertThat(hint.message()).isEqualTo("先去重");
+        verify(repository).insertHint(17L, lab.code(), 1, hint.title());
+    }
+
+    @Test
+    void filterExerciseDoesNotGetWindowFunctionAdvice() {
+        var filterLab = new LearningModels.LabRecord(lab.id(), lab.code(), lab.moduleCode(), lab.title(),
+                lab.level(), lab.difficulty(), lab.taskType(), lab.summary(), lab.scenario(), lab.objective(),
+                lab.steps(), lab.tableRefs(), lab.starterSql(), lab.expectedSql(),
+                com.aetheris.learning.support.Json.readTree("""
+                        {"disallowSelectStar": true, "requiredPatterns": ["filter"]}
+                        """),
+                lab.rubric(), lab.passScore(), lab.estimatedMinutes(), lab.status(), lab.version(), lab.orderNo(),
+                lab.sandboxTier(), lab.relatedFeatures(), lab.knowledge());
+        when(repository.findLab(lab.code())).thenReturn(Optional.of(filterLab));
+        when(repository.countHints(17L, lab.code())).thenReturn(2);
+
+        var hint = tutorService.hint(17L, lab.code());
+
+        assertThat(hint.level()).isEqualTo(3);
+        assertThat(hint.message()).contains("逐个写出题目要求的列名").doesNotContain("ROW_NUMBER");
+    }
+
+    @Test
     void usesModelReplyWhenConfigured() {
         when(aiTutorClient.enabled()).thenReturn(true);
         LearningProperties properties = new LearningProperties();

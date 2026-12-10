@@ -74,6 +74,7 @@ const WorkflowGraphPage = lazy(() => import('@/pages/development/workflows'))
 const SubscriptionPage = lazy(() => import('@/pages/services/subscriptions'))
 const ServiceAuthorizationPage = lazy(() => import('@/pages/services/authorization'))
 const LearningCenterPage = lazy(() => import('@/pages/learning'))
+const LearningCoursePage = lazy(() => import('@/pages/learning/course'))
 const LearningHomePage = lazy(() => import('@/pages/learning/home'))
 const LearningProjectsPage = lazy(() => import('@/pages/learning/projects'))
 const LearningInterviewPage = lazy(() => import('@/pages/learning/interview'))
@@ -141,6 +142,7 @@ export const router = createBrowserRouter([
       // 学习中心
       { path: 'learning/overview', element: <LearningHomePage /> },
       { path: 'learning', element: <LearningCenterPage /> },
+      { path: 'learning/course/:lessonId?', element: <LearningCoursePage /> },
       { path: 'learning/tasks', element: <LearningCenterPage tasks /> },
       { path: 'learning/projects', element: <LearningProjectsPage /> },
       { path: 'learning/interview', element: <LearningInterviewPage /> },

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
-  Alert, App, Button, Col, Descriptions, Divider, Drawer, Empty, Input, List, Row, Skeleton, Space,
+  Alert, App, Button, Col, Collapse, Descriptions, Divider, Drawer, Empty, Input, List, Row, Skeleton, Space,
   Steps, Table, Tag, Typography
 } from 'antd'
 import {
@@ -17,6 +17,7 @@ import {
 } from '@/api/learning'
 import { formatDateTime } from '@/utils/format'
 import { ErrorState } from '@/components/FeedbackState'
+import { courseLessons, coursePath } from './courseMap'
 
 function labLoadError(error: unknown): string {
   const response = (error as { response?: { status?: number; data?: { message?: string } } })?.response
@@ -31,8 +32,22 @@ function labLoadError(error: unknown): string {
 export default function LearningLabPage() {
   const { code = '' } = useParams()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const lessonId = searchParams.get('lesson')
+  const relatedLessons = courseLessons.filter((item) => item.practice.some((exercise) => exercise.code === code))
+  const lesson = relatedLessons.find((item) => item.id === lessonId)
+  const reviewLesson = lesson ?? relatedLessons[0]
   const { message, modal } = App.useApp()
   const [lab, setLab] = useState<LabDetail | null>(null)
+  const projectCode = searchParams.get('project')
+  const fromProject = lab?.code === code && projectCode !== null && lab.projectCode === projectCode
+  const projectLesson = fromProject && courseLessons.find((item) =>
+    item.id === lessonId && item.project?.code === projectCode
+  )
+  const backPath = fromProject
+    ? `/learning/projects/${projectCode}${projectLesson ? `?lesson=${projectLesson.id}` : ''}`
+    : lesson ? `${coursePath}/${lesson.id}` : '/learning/tasks'
+  const backLabel = fromProject ? '返回实战项目' : lesson ? '返回课程章节' : '返回实训任务'
   const [sql, setSql] = useState('')
   const [result, setResult] = useState<SubmissionView | null>(null)
   const [hint, setHint] = useState<HintView | null>(null)
@@ -188,7 +203,7 @@ export default function LearningLabPage() {
         description={lab.summary}
         extra={
           <Space>
-            <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/learning/tasks')}>返回实训任务</Button>
+            <Button icon={<ArrowLeftOutlined />} onClick={() => navigate(backPath)}>{backLabel}</Button>
             <Button icon={<ReloadOutlined />} onClick={() => void refresh()}>刷新</Button>
           </Space>
         }
@@ -209,29 +224,49 @@ export default function LearningLabPage() {
       />
 
       {/* align="top"：DataSurface 自带 height:100%，两栏并排时不限制会被拉成等高。 */}
-      <Row gutter={16} align="top">
-        <Col span={10}>
-          <DataSurface title="任务卡" label="任务卡">
-            <Typography.Paragraph><strong>业务场景</strong></Typography.Paragraph>
-            <Typography.Paragraph type="secondary">{lab.scenario}</Typography.Paragraph>
-            <Typography.Paragraph><strong>验收标准</strong></Typography.Paragraph>
-            <Typography.Paragraph type="secondary">{lab.objective}</Typography.Paragraph>
+      <Row gutter={[16, 16]} align="top">
+        <Col xs={24} lg={10}>
+          <DataSurface title="题目要求" label="题目要求">
+            {lab.scenario && <Typography.Paragraph type="secondary">{lab.scenario}</Typography.Paragraph>}
+            {lab.objective && <Typography.Paragraph className="learn-lab-requirements">{lab.objective}</Typography.Paragraph>}
+            {lab.steps.length > 0 && (
+              <Collapse
+                size="small"
+                items={[{
+                  key: 'steps',
+                  label: '解题提示',
+                  children: <Steps
+                    direction="vertical"
+                    size="small"
+                    items={lab.steps.map((step) => ({ title: step.title, description: step.detail }))}
+                  />
+                }]}
+              />
+            )}
             <Divider style={{ margin: '12px 0' }} />
-            <Steps
-              direction="vertical"
-              size="small"
-              items={lab.steps.map((step) => ({ title: step.title, description: step.detail }))}
-            />
-            <Divider style={{ margin: '12px 0' }} />
-            <Typography.Paragraph style={{ marginBottom: 8 }}><strong>知识点</strong></Typography.Paragraph>
-            <ul className="learn-knowledge">
-              {(lab.knowledge ?? []).map((item) => (
-                <li key={item.title}>
-                  <strong>{item.title}</strong>
-                  <span>{item.detail}</span>
-                </li>
-              ))}
-            </ul>
+            {Boolean(lab.knowledge?.length) && (
+              <>
+                <Typography.Paragraph style={{ marginBottom: 8 }}><strong>知识点</strong></Typography.Paragraph>
+                <ul className="learn-knowledge">
+                  {lab.knowledge?.map((item) => (
+                    <li key={item.title}>
+                      <strong>{item.title}</strong>
+                      <span>{item.detail}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {relatedLessons.length > 0 && (
+              <>
+                <Typography.Paragraph><strong>教材讲解</strong></Typography.Paragraph>
+                <ul className="learn-knowledge">
+                  {relatedLessons.map((item) => (
+                    <li key={item.id}><Link to={`${coursePath}/${item.id}`}>{item.title}</Link></li>
+                  ))}
+                </ul>
+              </>
+            )}
             <Divider style={{ margin: '12px 0' }} />
             <Descriptions size="small" column={1}>
               <Descriptions.Item label="数据表">
@@ -272,12 +307,12 @@ export default function LearningLabPage() {
               style={{ marginTop: 16 }}
             >
               <Typography.Paragraph style={{ marginBottom: 0 }}>{hint.message}</Typography.Paragraph>
-              {hint.lastHint && <Typography.Text type="secondary">提示额度已用完，后续请依靠自查清单。</Typography.Text>}
+              {hint.lastHint && <Typography.Text type="secondary">这是最后一条提示。</Typography.Text>}
             </DataSurface>
           )}
         </Col>
 
-        <Col span={14}>
+        <Col xs={24} lg={14}>
           <DataSurface
             title="SQL 工作区"
             extra={<span className="learn-panel-note">{lab.taskType === 'SQL_WRITE' ? '写沙箱 · 单条语句' : '只读沙箱 · 单条语句'}</span>}
@@ -288,8 +323,8 @@ export default function LearningLabPage() {
               showIcon
               style={{ marginBottom: 12 }}
               message={lab.taskType === 'SQL_WRITE'
-                ? '写任务：只允许单条 INSERT / UPDATE / DELETE，且不要写 schema 前缀；判分后目标表会重置为教学初始数据。'
-                : '在沙箱 schema 中直接查询 orders_raw / order_status_dict，不要写 schema 前缀；提交后由服务端在独立只读事务中执行并比对标准结果。'}
+                ? '写任务：只允许单条 INSERT / UPDATE / DELETE，直接写表名。判分后会恢复表里的原始练习数据。'
+                : '提交一条查询，直接写题目给出的表名。系统会运行查询并检查结果。'}
             />
             <Input.TextArea
               value={sql}
@@ -302,7 +337,7 @@ export default function LearningLabPage() {
             <Space style={{ marginTop: 12 }} wrap>
               {!lab.sandboxActive && (
                 <Button type="primary" icon={<PlayCircleOutlined />} loading={starting} onClick={() => void handleStart()}>
-                  开始实验
+                  开始练习
                 </Button>
               )}
               <Button type="primary" icon={<SendOutlined />} loading={submitting} disabled={!sql.trim()} onClick={() => void handleSubmit()}>
@@ -341,19 +376,22 @@ export default function LearningLabPage() {
                     </List.Item>
                   )}
                 />
+                {!result.result.passed && reviewLesson && (
+                  <Link to={`${coursePath}/${reviewLesson.id}`}>复习教材 · {reviewLesson.title}</Link>
+                )}
                 {result.result.passed && (
                   <Space>
-                    {lab.prevLabCode && (
+                    {!lesson && !fromProject && lab.prevLabCode && (
                       <Button onClick={() => navigate(`/learning/labs/${lab.prevLabCode}`)}>
                         上一题：{lab.prevLabTitle}
                       </Button>
                     )}
-                    {lab.nextLabCode ? (
+                    {!lesson && !fromProject && lab.nextLabCode ? (
                       <Button type="primary" onClick={() => navigate(`/learning/labs/${lab.nextLabCode}`)}>
                         下一题：{lab.nextLabTitle}
                       </Button>
                     ) : (
-                      <Button type="primary" onClick={() => navigate('/learning/tasks')}>返回实训任务</Button>
+                      <Button type="primary" onClick={() => navigate(backPath)}>{backLabel}</Button>
                     )}
                   </Space>
                 )}

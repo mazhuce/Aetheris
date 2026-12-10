@@ -3,9 +3,13 @@ package com.aetheris.learning.sandbox;
 import com.aetheris.learning.config.LearningProperties;
 import com.aetheris.learning.grading.GradingEngine;
 import com.aetheris.learning.grading.SqlSandboxExecutor;
+import com.aetheris.learning.repository.CourseProgressRepository;
 import com.aetheris.learning.repository.LearningRepository;
+import com.aetheris.learning.security.CurrentUser;
 import com.aetheris.learning.service.ProgressService;
 import com.aetheris.learning.service.SubmissionService;
+import com.aetheris.learning.web.CourseProgressController;
+import com.aetheris.learning.web.GlobalExceptionHandler;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -14,6 +18,7 @@ import org.postgresql.PGConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,6 +26,13 @@ import java.sql.Connection;
 import java.sql.SQLException;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
+import static org.springframework.http.MediaType.APPLICATION_JSON;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @EnabledIfEnvironmentVariable(named = "AETHERIS_SANDBOX_TEST_JDBC",
         matches = "^jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/aetheris_sandbox_iteration$")
@@ -105,6 +117,258 @@ class SandboxSecurityPostgresIT {
         assertThat(after.rows().getFirst()).containsExactly("5");
         assertThat(executor.execute("sb_u8001", "SELECT units FROM fixture").rows().getFirst()).containsExactly("4");
         assertThat(jdbc.queryForObject("SELECT has_table_privilege('aetheris_sandbox', 'sb_u8001.fixture', 'UPDATE')", Boolean.class)).isFalse();
+    }
+
+    @Test
+    void paymentSuccessLabGradesBothGrainsAndPreservesTheExistingSandbox() {
+        long learnerUid = 8_001L;
+        String code = "da-l1-04";
+        var lab = repository.findLab(code).orElseThrow();
+
+        var correct = submissions.submit(learnerUid, "sandbox-fixture", code, lab.expectedSql(), null);
+        assertThat(correct.passed()).isTrue();
+        assertThat(correct.result().sampleRows()).satisfiesExactly(
+                row -> assertThat(row).containsExactly("2026-08-05", "3", "1", "33.33", "2", "1", "50"),
+                row -> assertThat(row).containsExactly("2026-08-06", "5", "3", "60", "2", "1", "50"),
+                row -> assertThat(row).containsExactly("2026-08-07", "1", "0", "0", "0", "0", null));
+        assertThat(jdbc.queryForObject("SELECT units FROM sb_u8001.fixture", Integer.class)).isEqualTo(4);
+
+        String wrongDenominator = lab.expectedSql()
+                .replace("NULLIF(order_count, 0)", "GREATEST(order_count, 1)");
+        var wrong = submissions.submit(learnerUid, "sandbox-fixture", code, wrongDenominator, null);
+        assertThat(wrong.passed()).isFalse();
+        assertThat(wrong.result().sampleRows()).hasSize(3);
+    }
+
+    @Test
+    void repeatPurchaseCountsDistinctOrdersForRegisteredBuyers() {
+        long learnerUid = 8_008L;
+        String code = "da-l3-01";
+        var lab = repository.findLab(code).orElseThrow();
+
+        var original = submissions.submit(learnerUid, "repurchase-fixture", code, lab.expectedSql(), null);
+        assertThat(original.passed()).isTrue();
+        assertThat(original.result().sampleRows()).singleElement().satisfies(
+                row -> assertThat(row.subList(0, 2)).containsExactly("单次", "22"));
+
+        // Buyer 501 already has two snapshots of order 1001. Add a different order in this learner's fixture.
+        jdbc.update("""
+                INSERT INTO sb_u8008.orders_raw (
+                    order_id, user_id, sku_id, category, quantity, unit_price, order_status,
+                    is_deleted, created_at, updated_at, dt, shop_id
+                )
+                SELECT 9901, user_id, sku_id, category, 1, 100, order_status, false,
+                       created_at, updated_at, dt, shop_id
+                FROM sb_u8008.orders_raw
+                WHERE order_id = 1001
+                ORDER BY updated_at DESC
+                LIMIT 1
+                """);
+        var withRepeatOrder = submissions.submit(learnerUid, "repurchase-fixture", code, lab.expectedSql(), null);
+        assertThat(withRepeatOrder.passed()).isTrue();
+        assertThat(withRepeatOrder.result().sampleRows()).hasSize(2)
+                .anySatisfy(row -> assertThat(row).containsExactly("复购", "1", "498"))
+                .anySatisfy(row -> assertThat(row.subList(0, 2)).containsExactly("单次", "21"));
+    }
+
+    @Test
+    void stableDedupUsesSourceSequenceOnlyWhenTimestampsTie() {
+        long learnerUid = 8_003L;
+        String code = "de-l2-09";
+        var lab = repository.findLab(code).orElseThrow();
+
+        var correct = submissions.submit(learnerUid, "sandbox-fixture", code, lab.expectedSql(), null);
+        assertThat(correct.passed()).isTrue();
+        assertThat(correct.result().sampleRows()).satisfiesExactly(
+                row -> assertThat(row).containsExactly("1001", "2026-08-05T10:00", "2", "120"),
+                row -> assertThat(row).containsExactly("1002", "2026-08-05T11:00", "3", "80"),
+                row -> assertThat(row).containsExactly("1003", "2026-08-05T08:00", "1", "60"));
+
+        String arrivalOrder = lab.expectedSql().replace("updated_at DESC, source_seq DESC",
+                "updated_at DESC, event_id");
+        var wrong = submissions.submit(learnerUid, "sandbox-fixture", code, arrivalOrder, null);
+        assertThat(wrong.passed()).isFalse();
+        assertThat(wrong.result().sampleRows().getFirst()).containsExactly("1001", "2026-08-05T10:00", "1", "100");
+    }
+
+    @Test
+    void reconciliationGradesMultipleExceptionsAndRejectsFanOut() {
+        long learnerUid = 8_004L;
+        String code = "dg-l1-04";
+        var lab = repository.findLab(code).orElseThrow();
+
+        var correct = submissions.submit(learnerUid, "sandbox-fixture", code, lab.expectedSql(), null);
+        assertThat(correct.passed()).isTrue();
+        assertThat(correct.result().sampleRows()).satisfiesExactly(
+                row -> assertThat(row).containsExactly("2002", "PAYMENT_MISMATCH", "120", "100", "15"),
+                row -> assertThat(row).containsExactly("2003", "EXCESS_REFUND", "70", "70", "80"),
+                row -> assertThat(row).containsExactly("2004", "PAYMENT_MISMATCH", "50", "0", "0"),
+                row -> assertThat(row).containsExactly("2005", "EXCESS_REFUND", "90", "30", "40"),
+                row -> assertThat(row).containsExactly("2005", "PAYMENT_MISMATCH", "90", "30", "40"),
+                row -> assertThat(row).containsExactly("2006", "ORPHAN_PAYMENT", null, "45", "0"),
+                row -> assertThat(row).containsExactly("2008", "EXCESS_REFUND", null, "0", "5"));
+
+        String aggregateAfterJoin = """
+                WITH order_keys AS (
+                    SELECT order_id FROM recon_orders
+                    UNION SELECT order_id FROM recon_payments WHERE posted
+                    UNION SELECT order_id FROM recon_refunds WHERE posted
+                ), balances AS (
+                    SELECT k.order_id, o.order_amount,
+                           COALESCE(SUM(p.amount), 0) AS paid_amount,
+                           COALESCE(SUM(r.amount), 0) AS refund_amount
+                    FROM order_keys k
+                    LEFT JOIN recon_orders o ON o.order_id = k.order_id
+                    LEFT JOIN recon_payments p ON p.order_id = k.order_id AND p.posted
+                    LEFT JOIN recon_refunds r ON r.order_id = k.order_id AND r.posted
+                    GROUP BY k.order_id, o.order_amount
+                )
+                SELECT order_id, 'ORPHAN_PAYMENT' AS issue_code, order_amount, paid_amount, refund_amount
+                FROM balances
+                WHERE order_amount IS NULL AND paid_amount > 0
+                UNION ALL
+                SELECT order_id, 'PAYMENT_MISMATCH', order_amount, paid_amount, refund_amount
+                FROM balances
+                WHERE order_amount IS NOT NULL AND order_amount <> paid_amount
+                UNION ALL
+                SELECT order_id, 'EXCESS_REFUND', order_amount, paid_amount, refund_amount
+                FROM balances
+                WHERE refund_amount > paid_amount
+                ORDER BY order_id, issue_code
+                """;
+        var wrong = submissions.submit(learnerUid, "sandbox-fixture", code, aggregateAfterJoin, null);
+        assertThat(wrong.passed()).isFalse();
+        assertThat(wrong.result().sampleRows().getFirst()).containsExactly("2001", "PAYMENT_MISMATCH", "100", "200", "60");
+    }
+
+    @Test
+    void streamingWindowsCompareFirstDeliveryAgainstInclusiveCutoff() {
+        long learnerUid = 8_005L;
+        String code = "ops-l3-05";
+        var lab = repository.findLab(code).orElseThrow();
+
+        var correct = submissions.submit(learnerUid, "sandbox-fixture", code, lab.expectedSql(), null);
+        assertThat(correct.passed()).isTrue();
+        assertThat(correct.result().sampleRows()).satisfiesExactly(
+                row -> assertThat(row).containsExactly("2026-08-05T10:00", "165", "225", "60"),
+                row -> assertThat(row).containsExactly("2026-08-05T10:05", "100", "120", "20"),
+                row -> assertThat(row).containsExactly("2026-08-05T10:10", "0", "80", "80"));
+
+        String excludedBoundary = lab.expectedSql().replace("arrived_at <=", "arrived_at <");
+        var wrongBoundary = submissions.submit(learnerUid, "sandbox-fixture", code, excludedBoundary, null);
+        assertThat(wrongBoundary.passed()).isFalse();
+        assertThat(wrongBoundary.result().sampleRows().getFirst())
+                .containsExactly("2026-08-05T10:00", "140", "225", "85");
+
+        String usedReplayArrival = lab.expectedSql().replace("MIN(delivery_id)", "MAX(delivery_id)");
+        var wrongArrival = submissions.submit(learnerUid, "sandbox-fixture", code, usedReplayArrival, null);
+        assertThat(wrongArrival.passed()).isFalse();
+        assertThat(wrongArrival.result().sampleRows()).satisfiesExactly(
+                row -> assertThat(row).containsExactly("2026-08-05T10:00", "140", "225", "85"),
+                row -> assertThat(row).containsExactly("2026-08-05T10:05", "70", "120", "50"),
+                row -> assertThat(row).containsExactly("2026-08-05T10:10", "0", "80", "80"));
+    }
+
+    @Test
+    void checkpointRecoverySeparatesNewEventsAndBothReplayKinds() {
+        long learnerUid = 8_006L;
+        String code = "ops-l3-06";
+        var lab = repository.findLab(code).orElseThrow();
+
+        var correct = submissions.submit(learnerUid, "sandbox-fixture", code, lab.expectedSql(), null);
+        assertThat(correct.passed()).isTrue();
+        assertThat(correct.result().sampleRows()).satisfiesExactly(
+                row -> assertThat(row).containsExactly("6", "PAY-105", "NEW_EVENT"),
+                row -> assertThat(row).containsExactly("7", "PAY-103", "SEEN_BEFORE_CHECKPOINT"),
+                row -> assertThat(row).containsExactly("8", "PAY-106", "NEW_EVENT"),
+                row -> assertThat(row).containsExactly("9", "PAY-105", "DUPLICATE_AFTER_RESTART"),
+                row -> assertThat(row).containsExactly("10", "PAY-107", "NEW_EVENT"),
+                row -> assertThat(row).containsExactly("11", "PAY-106", "DUPLICATE_AFTER_RESTART"),
+                row -> assertThat(row).containsExactly("12", "PAY-108", "NEW_EVENT"),
+                row -> assertThat(row).containsExactly("13", "PAY-108", "DUPLICATE_AFTER_RESTART"),
+                row -> assertThat(row).containsExactly("14", "PAY-104", "SEEN_BEFORE_CHECKPOINT"));
+
+        String excludedCheckpoint = lab.expectedSql().replace("first_delivery_id <= 5", "first_delivery_id < 5");
+        var wrong = submissions.submit(learnerUid, "sandbox-fixture", code, excludedCheckpoint, null);
+        assertThat(wrong.passed()).isFalse();
+        assertThat(wrong.result().sampleRows().getLast())
+                .containsExactly("14", "PAY-104", "DUPLICATE_AFTER_RESTART");
+    }
+
+    @Test
+    void textbookProgressPreservesFlagsAndIsolatesLearnersByUid() throws Exception {
+        String endpoint = "/api/learning/course-progress";
+        var web = MockMvcBuilders.standaloneSetup(new CourseProgressController(new CourseProgressRepository(jdbc)))
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        var learner = new CurrentUser(8_007L, "learner", null);
+        var peer = new CurrentUser(8_008L, "learner", null);
+
+        web.perform(get(endpoint).requestAttr(CurrentUser.ATTRIBUTE, learner))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.lastLessonId").value(nullValue()))
+                .andExpect(jsonPath("$.lessons").isEmpty());
+
+        web.perform(put(endpoint + "/{lessonId}", "realtime").requestAttr(CurrentUser.ATTRIBUTE, learner)
+                        .contentType(APPLICATION_JSON).content("{\"action\":\"read\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.lastLessonId").value(nullValue()))
+                .andExpect(jsonPath("$.lessons[0].read").value(true))
+                .andExpect(jsonPath("$.lessons[0].selfCheckPassed").value(false));
+
+        for (var action : new String[]{"visit", "pass-check", "pass-check", "visit"}) {
+            web.perform(put(endpoint + "/{lessonId}", "realtime").requestAttr(CurrentUser.ATTRIBUTE, learner)
+                            .contentType(APPLICATION_JSON).content("{\"action\":\"" + action + "\"}"))
+                    .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                    .andExpect(jsonPath("$.lastLessonId").value("realtime"))
+                    .andExpect(jsonPath("$.lessons.length()").value(1))
+                    .andExpect(jsonPath("$.lessons[0].lessonId").value("realtime"))
+                    .andExpect(jsonPath("$.lessons[0].read").value(true));
+        }
+
+        web.perform(put(endpoint + "/{lessonId}", "warehouse").requestAttr(CurrentUser.ATTRIBUTE, learner)
+                        .contentType(APPLICATION_JSON).content("{\"action\":\"visit\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.lastLessonId").value("warehouse"));
+        web.perform(put(endpoint + "/{lessonId}", "sql").requestAttr(CurrentUser.ATTRIBUTE, learner)
+                        .contentType(APPLICATION_JSON).content("{\"action\":\"pass-check\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.lastLessonId").value("warehouse"))
+                .andExpect(jsonPath("$.lessons[1].lessonId").value("sql"))
+                .andExpect(jsonPath("$.lessons[1].read").value(false))
+                .andExpect(jsonPath("$.lessons[1].selfCheckPassed").value(true));
+        web.perform(put(endpoint + "/{lessonId}", "realtime").requestAttr(CurrentUser.ATTRIBUTE, learner)
+                        .contentType(APPLICATION_JSON).content("{\"action\":\"read\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.lastLessonId").value("warehouse"))
+                .andExpect(jsonPath("$.lessons[0].selfCheckPassed").value(true));
+
+        web.perform(get(endpoint).requestAttr(CurrentUser.ATTRIBUTE, peer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.lastLessonId").value(nullValue()))
+                .andExpect(jsonPath("$.lessons").isEmpty());
+        web.perform(put(endpoint + "/{lessonId}", "realtime").requestAttr(CurrentUser.ATTRIBUTE, peer)
+                        .contentType(APPLICATION_JSON).content("{\"action\":\"visit\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.lastLessonId").value("realtime"))
+                .andExpect(jsonPath("$.lessons[0].read").value(false))
+                .andExpect(jsonPath("$.lessons[0].selfCheckPassed").value(false));
+        web.perform(get(endpoint).requestAttr(CurrentUser.ATTRIBUTE, learner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.lastLessonId").value("warehouse"))
+                .andExpect(jsonPath("$.lessons[0].selfCheckPassed").value(true));
+    }
+
+    @Test
+    void textbookProgressRejectsUnknownLessonsAndActionsBeforePersisting() throws Exception {
+        String endpoint = "/api/learning/course-progress";
+        var web = MockMvcBuilders.standaloneSetup(new CourseProgressController(new CourseProgressRepository(jdbc)))
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        var learner = new CurrentUser(8_009L, "learner", null);
+
+        web.perform(put(endpoint + "/{lessonId}", "unpublished-lesson").requestAttr(CurrentUser.ATTRIBUTE, learner)
+                        .contentType(APPLICATION_JSON).content("{\"action\":\"visit\"}"))
+                .andExpect(status().isBadRequest());
+        web.perform(put(endpoint + "/{lessonId}", "sql").requestAttr(CurrentUser.ATTRIBUTE, learner)
+                        .contentType(APPLICATION_JSON).content("{\"action\":\"reset\"}"))
+                .andExpect(status().isBadRequest());
+        web.perform(put(endpoint + "/{lessonId}", "sql").requestAttr(CurrentUser.ATTRIBUTE, learner)
+                        .contentType(APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        web.perform(get(endpoint).requestAttr(CurrentUser.ATTRIBUTE, learner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.lessons").isEmpty());
     }
 
     @Test

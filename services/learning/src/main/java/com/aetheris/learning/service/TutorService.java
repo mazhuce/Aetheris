@@ -108,8 +108,7 @@ public class TutorService {
 
     private String ruleReply(LearningModels.LabRecord lab, LearningModels.GradingView last, String question) {
         if (last == null) {
-            return "还没有提交记录。先按任务卡写出第一版只读查询并提交，我会根据真实执行结果指出问题。"
-                    + " 当前任务重点是：" + safe(lab.objective());
+            return startingHint(lab) + " 写好 SQL 后可以先提交一次，再看哪里需要改。";
         }
         if (last.passed()) {
             return "最近一次提交已经通过（" + last.score() + " 分）。下一步可以尝试：把查询改写成更易维护的 CTE，"
@@ -145,24 +144,24 @@ public class TutorService {
         int max = Math.max(1, properties.getTutor().getMaxHintsPerLab());
         if (used >= max) {
             return new LearningModels.HintView(max, "提示已全部使用",
-                    "本任务的提示额度已用完。请重新阅读任务目标与验收标准，先提交一次获取具体失败原因。", true);
+                    "可以再读一遍题目要求，或提交 SQL 看判分结果。", true);
         }
         int level = used + 1;
         String title = switch (level) {
-            case 1 -> "第 1 级：先对齐任务目标";
-            case 2 -> "第 2 级：定位失败环节";
-            case 3 -> "第 3 级：检查语句结构";
-            case 4 -> "第 4 级：拆解执行步骤";
-            default -> "第 " + level + " 级：自查清单";
+            case 1 -> "从哪里开始";
+            case 2 -> "看看上次判分";
+            case 3 -> "检查 SQL 写法";
+            case 4 -> "按步骤检查";
+            default -> "提交前检查";
         };
         String message = switch (level) {
-            case 1 -> "本任务要求：" + safe(lab.objective())
-                    + " 建议先只写 SELECT 与 WHERE，确认能筛出目标数据，再考虑聚合或窗口函数。";
+            case 1 -> startingHint(lab);
             case 2 -> failureHint(uid, lab);
             case 3 -> structureHint(lab);
-            case 4 -> "按这个顺序推进：" + stepsHint(lab);
-            default -> "自查四点：过滤条件是否完整、去重是否保留最新一条、聚合维度是否正确、输出列是否与要求一致。"
-                    + " 仍然不通过时，把最近一次错误信息对照任务目标逐条核对。";
+            case 4 -> stepsHint(lab);
+            default -> "SQL_WRITE".equals(lab.taskType())
+                    ? "核对目标表、要写入的值和允许修改的数据范围。"
+                    : "核对题目给的日期、筛选条件、计算规则、输出列和排序。";
         };
         repository.insertHint(uid, labCode, level, title);
         boolean last = level >= max;
@@ -172,36 +171,38 @@ public class TutorService {
     private String failureHint(long uid, LearningModels.LabRecord lab) {
         LearningModels.GradingView result = submissionService.lastResult(uid, lab.code());
         if (result == null) {
-            return "你还没有提交记录。先完成一版能运行的查询并提交，系统会基于真实执行结果给出针对性提示。";
+            return "先提交一版 SQL。判分结果会显示哪些检查通过、哪些需要改。";
+        }
+        if (result.passed()) {
+            return "上次已通过。可以用一两条样例数据解释你的 SQL 是怎么算出结果的。";
         }
         return result.items().stream().filter(item -> !item.passed())
-                .map(item -> "「" + item.name() + "」未通过：" + item.detail())
+                .map(item -> "「" + item.name() + "」未通过。" + item.detail())
                 .findFirst()
-                .orElse("最近一次评分未通过，但未返回具体原因。请检查结果行数与列数是否与任务要求一致。");
+                .orElse("请对照题目核对结果行数和列数。");
+    }
+
+    private static String startingHint(LearningModels.LabRecord lab) {
+        return lab.steps().stream()
+                .map(LearningModels.Step::detail)
+                .filter(detail -> detail != null && !detail.isBlank())
+                .findFirst()
+                .orElse("SQL_WRITE".equals(lab.taskType())
+                        ? "先用 SELECT 核对会修改哪些行，再按题目写一条修改语句。"
+                        : "先写一个小查询，确认表和筛选条件对了，再补上计算和排序。");
     }
 
     private static String structureHint(LearningModels.LabRecord lab) {
-        var policy = lab.staticPolicy();
-        StringBuilder message = new StringBuilder("检查语句结构：");
-        if (policy.path("disallowSelectStar").asBoolean(false)) {
-            message.append("不要使用 SELECT *，显式列出字段；");
+        if ("SQL_WRITE".equals(lab.taskType())) {
+            return "提交一条写语句，核对表名、列名和要修改的范围。";
         }
-        if (policy.has("requiredPatterns") && !policy.withArray("requiredPatterns").isEmpty()) {
-            message.append("需要使用窗口函数完成去重（ROW_NUMBER + PARTITION BY）；");
-        }
-        if (policy.has("requiredColumns")) {
-            List<String> columns = new java.util.ArrayList<>();
-            policy.withArray("requiredColumns").forEach(node -> columns.add(node.asText()));
-            if (!columns.isEmpty()) message.append("必须包含条件：").append(String.join("、", columns)).append("；");
-        }
-        if (message.length() == "检查语句结构：".length()) {
-            message.append("先确认只读、单条语句，并显式列出输出字段。");
-        }
-        return message.toString();
+        return lab.staticPolicy().path("disallowSelectStar").asBoolean(false)
+                ? "提交一条查询，在 SELECT 中逐个写出题目要求的列名。"
+                : "提交一条查询，检查结果的列名和顺序是否符合题目要求。";
     }
 
     private static String stepsHint(LearningModels.LabRecord lab) {
-        if (lab.steps().isEmpty()) return "读需求 → 看表结构 → 写查询 → 自检。";
+        if (lab.steps().isEmpty()) return startingHint(lab);
         return String.join(" → ", lab.steps().stream().map(LearningModels.Step::title).toList());
     }
 

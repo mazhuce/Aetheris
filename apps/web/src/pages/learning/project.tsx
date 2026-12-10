@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Button, Col, List, Progress, Row, Skeleton, Space, Tag, Typography } from 'antd'
 import { ArrowLeftOutlined, ExperimentOutlined, RightOutlined } from '@ant-design/icons'
 import PageHeader from '@/components/PageHeader'
@@ -7,6 +7,7 @@ import DataSurface from '@/components/DataSurface'
 import StatusBadge from '@/components/StatusBadge'
 import { ErrorState } from '@/components/FeedbackState'
 import { getProject, type ProjectDetail } from '@/api/learning'
+import { courseLessons, coursePath } from './courseMap'
 
 const statusMeta: Record<string, { text: string; tone: 'success' | 'warning' | 'neutral' }> = {
   passed: { text: '已通过', tone: 'success' },
@@ -17,6 +18,9 @@ const statusMeta: Record<string, { text: string; tone: 'success' | 'warning' | '
 export default function LearningProjectPage() {
   const { code = '' } = useParams()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const linkedLessons = courseLessons.filter((lesson) => lesson.project?.code === code)
+  const fromLesson = linkedLessons.find((lesson) => lesson.id === searchParams.get('lesson'))
   const [project, setProject] = useState<ProjectDetail | null>(null)
   const [loading, setLoading] = useState(true)
   const [missing, setMissing] = useState(false)
@@ -48,19 +52,33 @@ export default function LearningProjectPage() {
       <PageHeader
         title={project.title}
         description={project.summary}
-        extra={<Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/learning/projects')}>返回实战项目</Button>}
+        extra={<Button icon={<ArrowLeftOutlined />} onClick={() => navigate(
+          fromLesson ? `${coursePath}/${fromLesson.id}` : '/learning/projects'
+        )}>{fromLesson ? '返回课程章节' : '返回实战项目'}</Button>}
         meta={<Space wrap><Tag>{project.level}</Tag><Tag>{project.labCount} 个任务</Tag>
           <StatusBadge tone={percent === 100 ? 'success' : 'warning'} dot={false}>{percent}% 完成</StatusBadge></Space>}
       />
 
       <Row gutter={[16, 16]} align="top">
         <Col xs={24} lg={8}>
-          <DataSurface title="项目背景" label="项目背景">
-            <Typography.Paragraph type="secondary">{project.scenario}</Typography.Paragraph>
-            <Typography.Text strong>项目交付要求</Typography.Text>
-            <Space direction="vertical" style={{ marginTop: 8, width: '100%' }}>
-              {project.deliverables.map((item) => <Tag key={item}>{item}</Tag>)}
-            </Space>
+          <DataSurface title="项目要求" label="项目要求">
+            {project.scenario && <Typography.Paragraph>{project.scenario}</Typography.Paragraph>}
+            {project.deliverables.length > 0 && (
+              <>
+                <Typography.Text strong>交付内容</Typography.Text>
+                <ul className="learn-knowledge">
+                  {project.deliverables.map((item) => <li key={item}>{item}</li>)}
+                </ul>
+              </>
+            )}
+            {linkedLessons.length > 0 && (
+              <Space direction="vertical">
+                <Typography.Text strong>对应教材</Typography.Text>
+                {linkedLessons.map((lesson) => (
+                  <Link key={lesson.id} to={`${coursePath}/${lesson.id}`}>{lesson.title}</Link>
+                ))}
+              </Space>
+            )}
           </DataSurface>
           <DataSurface title="项目进度" label="项目进度" style={{ marginTop: 16 }}>
             <Progress percent={percent} status="active" />
@@ -68,16 +86,18 @@ export default function LearningProjectPage() {
           </DataSurface>
         </Col>
         <Col xs={24} lg={16}>
-          <DataSurface title="任务清单" label="任务清单">
+          <DataSurface title="按顺序做题" label="项目题目">
             <List
               dataSource={project.labs}
               renderItem={(lab) => {
                 const meta = statusMeta[lab.status] ?? statusMeta.not_started
+                const context = new URLSearchParams({ project: project.code })
+                if (fromLesson) context.set('lesson', fromLesson.id)
                 return (
                   <List.Item
                     actions={[
-                      <Button key="open" type="link" onClick={() => navigate(`/learning/labs/${lab.code}`)}>
-                        进入任务 <RightOutlined />
+                      <Button key="open" type="link" onClick={() => navigate(`/learning/labs/${lab.code}?${context}`)}>
+                        做这道题 <RightOutlined />
                       </Button>
                     ]}
                   >

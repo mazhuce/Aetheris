@@ -36,7 +36,8 @@ public class SandboxService {
             "orders_raw", "order_status_dict", "shop_dim", "users", "payments", "refunds",
             "metric_dict", "daily_arrival", "table_asset", "lineage_edge",
             "job_definition", "acceptance_gate", "task_run_log", "audit_log",
-            "daily_shop_gmv", "online_shoppers");
+            "daily_shop_gmv", "online_shoppers", "payment_attempts",
+            "order_update_events", "recon_orders", "recon_payments", "recon_refunds", "stream_payment_events");
 
     private final LearningRepository repository;
     private final JdbcTemplate jdbcTemplate;

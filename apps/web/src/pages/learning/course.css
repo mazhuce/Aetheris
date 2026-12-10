@@ -1,0 +1,254 @@
+.course-layout {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+
+.course-outline {
+  padding: 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+}
+
+.course-outline h2 {
+  margin: 0 0 12px;
+  font-size: var(--font-section);
+}
+
+.course-outline-progress {
+  margin: 0 0 12px;
+  color: var(--text-secondary);
+}
+
+.course-outline-units {
+  margin-top: 12px;
+}
+
+.course-outline-units section + section {
+  margin-top: 12px;
+}
+
+.course-outline h3 {
+  margin: 0 0 4px;
+  color: var(--text-primary);
+  font-size: var(--font-body);
+}
+
+.course-outline ol {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding-inline-start: 22px;
+}
+
+.course-lesson-context {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.course-lesson-context > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.course-lesson-context strong {
+  margin-inline-end: 4px;
+}
+
+.course-outline a {
+  display: block;
+  padding: 7px 4px;
+  color: var(--text-secondary);
+  border-radius: 4px;
+}
+
+.course-outline a[aria-current='page'] {
+  color: var(--text-primary);
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.course-outline-lesson-state {
+  display: block;
+  padding-inline: 4px;
+  color: var(--text-secondary);
+  font-size: var(--font-body);
+}
+
+.course-resume {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.course-read-action {
+  margin-top: 12px;
+}
+
+.course-body {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.course-reading {
+  max-width: 76ch;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  overflow-x: auto;
+}
+
+.course-reading h2 {
+  margin: 20px 0 8px;
+  font-size: var(--font-title);
+}
+
+.course-reading h2:first-child {
+  margin-top: 0;
+}
+
+.course-reading pre {
+  padding: 12px 16px;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+}
+
+.course-reading table {
+  border-collapse: collapse;
+}
+
+.course-reading th,
+.course-reading td {
+  padding: 6px 10px;
+  border: 1px solid var(--border-subtle);
+  text-align: start;
+}
+
+.course-check {
+  display: block;
+  margin-block: 12px;
+}
+
+.course-check-result {
+  margin-top: 12px;
+}
+
+.course-stream {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.course-stream p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.course-stream-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding-block: 8px;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.course-stream-status span,
+.course-stream-log small {
+  color: var(--text-secondary);
+}
+
+.course-stream-results table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.course-stream-results caption {
+  margin-bottom: 4px;
+  color: var(--text-secondary);
+  text-align: start;
+}
+
+.course-stream-results th,
+.course-stream-results td {
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: end;
+}
+
+.course-stream-results th:first-child {
+  text-align: start;
+}
+
+.course-stream-log h3 {
+  margin: 0 0 4px;
+  font-size: var(--font-section);
+}
+
+.course-stream-log ol {
+  max-height: 228px;
+  margin: 0;
+  padding-inline-start: 28px;
+  overflow-y: auto;
+}
+
+.course-stream-log li {
+  padding-block: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.course-stream-log li > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.course-practice-list {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.course-practice-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-block: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.course-practice-list li > span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.course-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+@media (max-width: 760px) {
+  .course-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .course-outline-units {
+    max-height: 220px;
+    overflow-y: auto;
+  }
+}
