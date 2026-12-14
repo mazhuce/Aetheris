@@ -7,7 +7,7 @@ export default function BrandMark({ className = 'brand-mark', decorative = true 
   return (
     <img
       className={className}
-      src="/favicon.svg?v=20260930-mono"
+      src="/favicon.svg?v=20261214-ring"
       alt={decorative ? '' : 'Aetheris'}
       aria-hidden={decorative || undefined}
     />
