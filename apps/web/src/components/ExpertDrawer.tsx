@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Alert, Button, Drawer, Input, Radio, Space, Switch, Typography } from 'antd'
+import { Alert, App, Button, Drawer, Input, Radio, Space, Switch, Typography } from 'antd'
 import { AudioOutlined, SendOutlined, SoundOutlined } from '@ant-design/icons'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
+import { usePageNavigate } from '@/hooks/usePageNavigate'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { createConversation, sendChat, type ChatMessage } from '@/api/ai'
@@ -82,7 +83,8 @@ export function InterviewRoom() {
 
 function ExpertDrawerContent({ open, onClose, standalone = false }: ExpertDrawerProps & { standalone?: boolean }) {
   const { pathname, search } = useLocation()
-  const navigate = useNavigate()
+  const navigate = usePageNavigate()
+  const { message } = App.useApp()
   const { workspace, items } = useNavigation(pathname)
   const [consultation, setConsultation] = useState<ChatMessage[]>([])
   const [answers, setAnswers] = useState<ChatMessage[]>([])
@@ -100,6 +102,7 @@ function ExpertDrawerContent({ open, onClose, standalone = false }: ExpertDrawer
   const [voiceEnabled, setVoiceEnabled] = useState(standalone)
   const voiceEnabledRef = useRef(standalone)
   const [speechAvailable, setSpeechAvailable] = useState<boolean | null>(null)
+  const [speechAttempt, setSpeechAttempt] = useState(0)
   const [noteOption, setNoteOption] = useState<TeacherPractice | null>(null)
   const [presetMissing, setPresetMissing] = useState(false)
   const query = new URLSearchParams(search)
@@ -134,7 +137,7 @@ function ExpertDrawerContent({ open, onClose, standalone = false }: ExpertDrawer
       .then((available) => { if (!request.signal.aborted) setSpeechAvailable(available) })
       .catch(() => { if (!request.signal.aborted) setSpeechAvailable(false) })
     return () => request.abort()
-  }, [open])
+  }, [open, speechAttempt])
 
   useEffect(() => {
     setNoteOption(null)
@@ -180,6 +183,10 @@ function ExpertDrawerContent({ open, onClose, standalone = false }: ExpertDrawer
     onClose()
   }
 
+  const reportPlaybackFailure = () => {
+    if (mounted.current) message.error('播报失败，请重听或查看文字。')
+  }
+
   const dispatch = async (next: ChatMessage[]) => {
     const last = next.at(-1)
     if (!last || last.role !== 'user' || sendingRef.current) return
@@ -191,7 +198,7 @@ function ExpertDrawerContent({ open, onClose, standalone = false }: ExpertDrawer
     const audioRevision = playbackRevision.current
     const thread = practice ? interviewId : conversationId
     const labCode = practice && 'labCode' in practice ? practice.labCode : pathname.match(/^\/learning\/labs\/([^/]+)/)?.[1]
-    void trackLearningEvent('expert_question_asked', { labCode })
+    trackLearningEvent('expert_question_asked', { labCode })
     try {
       let id = thread.current
       if (id === null) {
@@ -211,7 +218,7 @@ function ExpertDrawerContent({ open, onClose, standalone = false }: ExpertDrawer
       setMessages([...next, { role: 'assistant', content: reply.content }])
       if (voiceEnabledRef.current && audioRevision === playbackRevision.current) {
         if (!practice && speechAvailable === false) voice.speak(reply.content)
-        else void voice.playSpeech(reply.content, practice ? 'feedback' : 'neutral')
+        else voice.playSpeech(reply.content, practice ? 'feedback' : 'neutral')?.catch(reportPlaybackFailure)
       }
     } catch (error) {
       if (!current()) return
@@ -225,7 +232,7 @@ function ExpertDrawerContent({ open, onClose, standalone = false }: ExpertDrawer
             ? (serverMessage.includes('余额') ? serverMessage : '模型服务未配置密钥或暂不可用。')
             : '专家服务暂时不可用，请稍后重试。'
       )
-      void trackLearningEvent('expert_fallback_used', {
+      trackLearningEvent('expert_fallback_used', {
         labCode,
         payload: JSON.stringify({ status: status ?? 0 })
       })
@@ -237,6 +244,12 @@ function ExpertDrawerContent({ open, onClose, standalone = false }: ExpertDrawer
     }
   }
 
+  const submitMessages = (next: ChatMessage[]) => {
+    dispatch(next).catch(() => {
+      if (mounted.current) setFailure('发送失败，请重试。')
+    })
+  }
+
   const ask = (text?: string) => {
     const content = (text ?? input).trim()
     if (!content || sendingRef.current || capturing || finished) return
@@ -244,12 +257,13 @@ function ExpertDrawerContent({ open, onClose, standalone = false }: ExpertDrawer
     const next: ChatMessage[] = [...messages, { role: 'user', content }]
     setMessages(next)
     setInput('')
-    void dispatch(next)
+    submitMessages(next)
   }
 
   const playQuestion = (selected: TeacherPractice) => {
-    if ('recorded' in selected && selected.recorded) void voice.playSample()
-    else void voice.playSpeech(selected.question, 'question')
+    const playback = 'recorded' in selected && selected.recorded
+      ? voice.playSample() : voice.playSpeech(selected.question, 'question')
+    playback?.catch(reportPlaybackFailure)
   }
 
   const startPractice = (selected: TeacherPractice) => {
@@ -287,19 +301,17 @@ function ExpertDrawerContent({ open, onClose, standalone = false }: ExpertDrawer
   const body = (
     <div className={standalone ? 'interview-room' : 'expert-drawer-body'}>
       {standalone ? (
-        <div className="interview-video" aria-label="面试官画面">
+        <div className="interview-video" aria-label="模拟面试机器人">
           <VirtualTeacher mood={mood} mouth={voice.mouth} active={!finished} />
           <div className="interview-video-role">AI 面试官</div>
           <div className="interview-video-caption">
-            <strong>林序</strong>
             <span role="status" data-speaking={voice.playing || recording.status === 'recording'}>{status}</span>
           </div>
         </div>
       ) : (
         <section className="expert-teacher-header" aria-label="学习与面试陪练">
-          <div className="expert-teacher-portrait"><VirtualTeacher mood={mood} mouth={voice.mouth} active={open} /></div>
+          <div className="expert-teacher-icon"><VirtualTeacher mood={mood} mouth={voice.mouth} active={open} /></div>
           <div className="expert-teacher-copy">
-            <Typography.Text strong className="expert-teacher-name">林序</Typography.Text>
             <span role="status">{practice || sending || voice.playing || voice.preparing ? status : '学习与面试陪练'}</span>
             <Space wrap size={6}>
               <Button size="small" aria-pressed={libraryOpen} onClick={() => {
@@ -368,7 +380,9 @@ function ExpertDrawerContent({ open, onClose, standalone = false }: ExpertDrawer
                   ? <Button size="small" onClick={stopPlayback}>停止播报</Button>
                   : <Button size="small" icon={<SoundOutlined />} disabled={sending || capturing} onClick={() => playQuestion(practice)}>重听开场问题</Button>}
                 {feedback && !voice.playing && !voice.preparing && (
-                  <Button size="small" disabled={capturing} onClick={() => void voice.playSpeech(feedback, 'feedback')}>重听最新回复</Button>
+                  <Button size="small" disabled={capturing} onClick={() => {
+                    voice.playSpeech(feedback, 'feedback')?.catch(reportPlaybackFailure)
+                  }}>重听最新回复</Button>
                 )}
               </Space>
             </div>
@@ -416,11 +430,8 @@ function ExpertDrawerContent({ open, onClose, standalone = false }: ExpertDrawer
                 <span>{failure}</span>
                 {!practice && <span>先核对 SQL 的分区条件、输出列和业务口径。</span>}
                 <Space wrap size={8}>
-                  {!practice && <>
-                    <Button size="small" onClick={() => leaveTo('/learning')}>去学习路径</Button>
-                    <Button size="small" onClick={() => leaveTo('/learning/tasks')}>查看实训任务</Button>
-                  </>}
-                  <Button size="small" disabled={sending} onClick={() => void dispatch(messages)}>重试</Button>
+                  {!practice && <Button size="small" onClick={() => leaveTo('/learning')}>查看岗位实训</Button>}
+                  <Button size="small" disabled={sending} onClick={() => submitMessages(messages)}>重试</Button>
                 </Space>
               </Space>
             )}
@@ -434,7 +445,7 @@ function ExpertDrawerContent({ open, onClose, standalone = false }: ExpertDrawer
                 voiceEnabledRef.current = enabled
                 setVoiceEnabled(enabled)
                 if (!enabled) stopPlayback()
-              }} aria-label="朗读老师回复" />
+              }} aria-label="朗读回复" />
               <Typography.Text type="secondary">朗读回复</Typography.Text>
               {!practice && (voice.playing || voice.preparing) && <Button size="small" onClick={stopPlayback}>停止</Button>}
             </Space>
@@ -448,7 +459,7 @@ function ExpertDrawerContent({ open, onClose, standalone = false }: ExpertDrawer
           <Input.TextArea
             value={input}
             disabled={capturing}
-            aria-label={practice ? '面试回答' : '向林序提问'}
+            aria-label={practice ? '面试回答' : '向平台服务专家提问'}
             onChange={(event) => setInput(event.target.value)}
             autoSize={{ minRows: 2, maxRows: 5 }}
             maxLength={6000}
@@ -459,9 +470,13 @@ function ExpertDrawerContent({ open, onClose, standalone = false }: ExpertDrawer
               ask()
             }}
           />
-          {practice && (recording.issue || speechAvailable === false || !recording.supported) && (
+          {practice && (recording.issue || speechAvailable !== true || !recording.supported) && (
             <Typography.Text type="secondary" role="status">
-              {recording.issue ?? (speechAvailable === false ? '语音服务未启动，仍可用文字作答。' : '此浏览器无法录音，可用文字作答。')}
+              {recording.issue ?? (!recording.supported ? '此浏览器无法录音，可用文字作答。'
+                : speechAvailable === null ? '正在检查语音服务…' : '语音服务暂时不可用，仍可用文字作答。')}
+              {recording.supported && speechAvailable === false && (
+                <Button type="link" size="small" onClick={() => setSpeechAttempt((value) => value + 1)}>重试连接</Button>
+              )}
             </Typography.Text>
           )}
           <div className="interview-answer-actions">
@@ -472,7 +487,8 @@ function ExpertDrawerContent({ open, onClose, standalone = false }: ExpertDrawer
                   disabled={sending || speechAvailable !== true || !recording.supported}
                   onClick={() => {
                     stopPlayback()
-                    void recording.start((text) => setAnswer((previous) => `${previous.trim() ? previous.trim() + '\n' : ''}${text}`.slice(0, 6000)))
+                    recording.start((text) => setAnswer((previous) => `${previous.trim() ? previous.trim() + '\n' : ''}${text}`.slice(0, 6000)))
+                      .catch(() => { if (mounted.current) message.error('录音失败，请重试或输入文字。') })
                   }}>
                   {recording.status === 'transcribing' ? '正在转写' : '语音作答'}
                 </Button>

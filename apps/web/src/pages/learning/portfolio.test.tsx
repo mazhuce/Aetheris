@@ -2,8 +2,11 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/api/learning'
+import { readGmvWorkspace } from '@/api/gmvWorkspace'
+import { publishedWorkspace } from './gmvTestFixture'
 import LearningPortfolioPage from './portfolio'
 
+vi.mock('@/api/gmvWorkspace', () => ({ readGmvWorkspace: vi.fn() }))
 vi.mock('@/api/learning', () => ({
   getProgress: vi.fn(),
   listProjects: vi.fn(),
@@ -76,7 +79,54 @@ function page() {
 describe('learning portfolio page', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(readGmvWorkspace).mockReset()
     vi.mocked(api.listLearningPaths).mockResolvedValue([])
+  })
+
+  function withGmv() {
+    vi.mocked(api.getProgress).mockResolvedValue(progress)
+    vi.mocked(api.listProjects).mockResolvedValue([{
+      ...projects[1], title: '成交日报', code: 'proj-gmv', workspaceStep: 'late'
+    }])
+  }
+
+  it('已发布项目即使未做配套题也能整理简历，导出时拦截其他标签页已更正的版本', async () => {
+    withGmv()
+    vi.mocked(readGmvWorkspace).mockResolvedValueOnce(publishedWorkspace(false)).mockResolvedValue(publishedWorkspace(true))
+    page()
+    expect(await screen.findByText('4.90 元')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '练习项目面试' })).toHaveAttribute('href', '/learning/interview?project=proj-gmv')
+    fireEvent.click(screen.getByRole('button', { name: '整理简历' }))
+    expect((screen.getByRole('textbox', { name: '简历内容' }) as HTMLTextAreaElement).value).toContain('4.90 元')
+    fireEvent.click(screen.getByRole('button', { name: /导出证据包/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('日报已变化')
+    expect(screen.getByRole('button', { name: /导出证据包/ })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: /重新加载/ }))
+    expect(await screen.findByText('14.70 元')).toBeInTheDocument()
+    expect(readGmvWorkspace).toHaveBeenCalledTimes(3)
+  })
+
+  it('上游已变更时只允许继续实训，不展示旧成绩和简历', async () => {
+    withGmv()
+    const state = publishedWorkspace(true)
+    state.published!.stale = true
+    state.stages.clean!.stale = true
+    vi.mocked(readGmvWorkspace).mockResolvedValue(state)
+    page()
+    expect(await screen.findByRole('link', { name: '继续实训' })).toHaveAttribute('href', '/development/training/gmv')
+    expect(screen.getByText(/旧版已过期/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '整理简历' })).toBeNull()
+    expect(screen.queryByText('14.70 元')).toBeNull()
+  })
+
+  it('即使平台总计准确也拒绝无法逐店核对的记录', async () => {
+    withGmv()
+    const state = publishedWorkspace(false)
+    state.stages.store!.result.rows[0][1] = 'C'
+    vi.mocked(readGmvWorkspace).mockResolvedValue(state)
+    page()
+    expect(await screen.findByRole('alert')).toHaveTextContent('门店汇总无法核对')
+    expect(screen.getByRole('button', { name: /导出证据包/ })).toBeDisabled()
   })
 
   it('renders real progress, skills, projects and credentials', async () => {

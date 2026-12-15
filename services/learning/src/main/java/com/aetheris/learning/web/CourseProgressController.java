@@ -23,7 +23,19 @@ import java.util.Set;
 public class CourseProgressController {
     /** 教材章节 ID 与 Web 端 courseMap.ts 保持一致。 */
     private static final Set<String> LESSON_IDS = Set.of(
-            "sql", "grain", "windows", "model", "warehouse", "incremental", "operations", "realtime",
+            "sql", "sql-types", "sql-filter", "sql-group", "grain", "sql-joins", "sql-subqueries", "windows",
+            "sql-top", "sql-streak", "sql-retention", "sql-funnel", "sql-session", "sql-balance", "sql-snapshot", "sql-audit",
+            "mysql", "mysql-index", "mysql-plan", "mysql-transaction", "mysql-lock", "mysql-logs", "mysql-replica",
+            "mysql-cdc", "mysql-design", "mysql-incident",
+            "linux", "shell", "git-test", "java", "java-collections", "java-io", "java-jvm", "java-concurrency",
+            "java-jdbc", "java-pipeline",
+            "model", "warehouse", "incremental", "operations", "realtime",
+            "dim-design", "fact-design", "scd", "warehouse-load", "warehouse-tests", "warehouse-repair",
+            "warehouse-cost", "warehouse-case",
+            "hadoop", "hdfs", "hdfs-recovery", "yarn", "mapreduce", "shuffle", "files", "hive",
+            "hive-joins", "hive-tuning", "zookeeper", "batch-incident",
+            "spark-start", "spark-plan", "spark-join", "spark-skew", "spark-memory", "spark-sql", "kafka",
+            "kafka-replay", "kafka-reliability", "flink", "flink-time", "flink-state", "flink-checkpoint", "stream-incident",
             "metrics", "analysis", "quality", "governance", "privacy", "metrics-design", "portfolio");
 
     private final CourseProgressRepository progress;

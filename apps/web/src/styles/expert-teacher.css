@@ -1,44 +1,21 @@
-.teacher-entry.topnav-logo--expert {
-  width: 32px;
-  height: 32px;
-  flex: 0 0 32px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  background: var(--bg-raised);
-  overflow: hidden;
-  padding: 0;
-}
-
-.teacher-entry-portrait {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-
 .expert-teacher-header {
   display: flex;
   align-items: center;
   gap: var(--space-4);
 }
 
-.expert-teacher-portrait {
-  flex: 0 0 120px;
-  padding: var(--space-2) var(--space-2) 0;
-  overflow: hidden;
-  border: 1px solid var(--border-subtle);
+.expert-teacher-icon {
+  flex: 0 0 48px;
+  padding: var(--space-2);
+  border: 1px solid var(--accent-border);
   border-radius: var(--radius-lg);
-  background: var(--bg-subtle);
+  background: var(--accent-subtle);
 }
 
 .expert-teacher-copy {
   display: grid;
   gap: var(--space-2);
   min-width: 0;
-}
-
-.expert-teacher-name {
-  font-size: var(--font-title);
 }
 
 .expert-teacher-copy [role="status"],
@@ -164,74 +141,45 @@
 }
 
 .interview-video {
-  aspect-ratio: 16 / 9;
+  display: grid;
+  place-items: center;
   position: relative;
-  overflow: hidden;
-  isolation: isolate;
+  aspect-ratio: 16 / 9;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-default);
-  background: radial-gradient(ellipse at 50% 45%, #47494d, #242528 80%);
-  color: #f5f5f5;
+  background: var(--bg-subtle);
 }
 
 .interview-video .virtual-teacher {
-  position: absolute;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  width: auto;
-  height: 93%;
-  max-width: 100%;
-}
-
-.interview-video::after {
-  content: '';
-  position: absolute;
-  z-index: 1;
-  inset: 62% 0 0;
-  background: linear-gradient(transparent, rgb(12 13 15 / .54));
-  pointer-events: none;
+  width: min(23%, 128px);
 }
 
 .interview-video-role,
 .interview-video-caption {
   position: absolute;
-  z-index: 2;
   left: var(--space-4);
-  color: #f5f5f5;
+  font-size: var(--font-meta);
 }
 
 .interview-video-role {
   top: var(--space-4);
-  border: 1px solid rgb(255 255 255 / .18);
-  border-radius: var(--radius-md);
-  padding: 4px 8px;
-  background: rgb(16 17 20 / .78);
-  font-size: var(--font-meta);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
 }
 
 .interview-video-caption {
   bottom: var(--space-4);
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  align-items: baseline;
-  font-size: var(--font-body);
+  color: var(--text-secondary);
 }
 
-.interview-video-caption [role='status'] {
-  color: #dadce0;
-  font-size: var(--font-meta);
-}
-
-.interview-video-caption [role='status'][data-speaking='true']::before {
+.interview-video-caption [data-speaking='true']::before {
   content: '';
   display: inline-block;
   width: 6px;
   height: 6px;
-  margin-right: 5px;
+  margin-right: var(--space-2);
   border-radius: 50%;
-  background: #a8c0b7;
+  background: var(--accent);
   vertical-align: 2px;
 }
 
@@ -316,14 +264,8 @@
 
 @media (max-width: 480px) {
   .expert-teacher-header { gap: var(--space-3); }
-  .expert-teacher-portrait { flex-basis: 96px; }
   .interview-video { aspect-ratio: 16 / 10; }
   .interview-video-role, .interview-video-caption { left: var(--space-3); }
   .interview-video-role { top: var(--space-3); }
   .interview-video-caption { bottom: var(--space-3); }
-}
-
-@media (max-width: 420px) {
-  .topnav .topnav-brand--teacher { display: flex; }
-  .topnav-brand--teacher .topnav-wordmark { display: none; }
 }

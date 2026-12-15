@@ -4,15 +4,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/api/ai'
 import * as learning from '@/api/learning'
 import * as personal from '@/api/personalNotes'
-import ExpertDrawer from './ExpertDrawer'
+import { checkInterviewSpeech } from '@/api/interviewSpeech'
+import * as recording from '@/hooks/useInterviewRecording'
+import ExpertDrawer, { InterviewRoom } from './ExpertDrawer'
 
 vi.mock('@/api/ai', () => ({ createConversation: vi.fn(), sendChat: vi.fn() }))
 vi.mock('@/api/learning', () => ({ getLab: vi.fn(), trackLearningEvent: vi.fn() }))
 vi.mock('@/api/personalNotes', () => ({ listPersonalNotes: vi.fn() }))
-const teacherVoice = vi.hoisted(() => ({ speak: vi.fn(), stop: vi.fn(), playSample: vi.fn(), playSpeech: vi.fn(), playing: false, preparing: false, mouth: 0, issue: '' }))
+const teacherVoice = vi.hoisted(() => ({
+  speak: vi.fn(), stop: vi.fn(), playSample: vi.fn(async () => undefined), playSpeech: vi.fn(async () => undefined),
+  playing: false, preparing: false, mouth: 0, issue: ''
+}))
 vi.mock('@/api/interviewSpeech', () => ({ checkInterviewSpeech: vi.fn(async () => false) }))
 vi.mock('@/hooks/useTeacherVoice', () => ({ useTeacherVoice: () => teacherVoice }))
-vi.mock('@/components/VirtualTeacher', () => ({ default: ({ mood }: { mood: string }) => <div data-testid="teacher" data-mood={mood} /> }))
 
 function page() {
   return render(
@@ -27,6 +31,30 @@ const placeholder = '问 SQL、数仓分层、报错或学习路径…'
 describe('data expert drawer', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it('reconnects the interview robot without losing the current answer or starting the microphone', async () => {
+    const start = vi.fn()
+    const capture = vi.spyOn(recording, 'useInterviewRecording').mockReturnValue({
+      supported: true, status: 'idle', issue: undefined, start, stop: vi.fn(), cancel: vi.fn()
+    })
+    vi.mocked(checkInterviewSpeech).mockRejectedValueOnce(new Error('503')).mockResolvedValueOnce(true)
+    try {
+      render(<MemoryRouter initialEntries={['/learning/interview']}><InterviewRoom /></MemoryRouter>)
+      expect(screen.getByRole('img', { name: '机器人' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: '开始面试' }))
+      const answer = screen.getByRole('textbox', { name: '面试回答' })
+      fireEvent.change(answer, { target: { value: '先比较时间范围' } })
+      const retry = await screen.findByRole('button', { name: '重试连接' })
+      expect(screen.getByRole('button', { name: /语音作答/ })).toBeDisabled()
+      fireEvent.click(retry)
+      await waitFor(() => expect(screen.getByRole('button', { name: /语音作答/ })).toBeEnabled())
+      expect(screen.getByRole('textbox', { name: '面试回答' })).toHaveValue('先比较时间范围')
+      expect(start).not.toHaveBeenCalled()
+      expect(api.sendChat).not.toHaveBeenCalled()
+    } finally {
+      capture.mockRestore()
+    }
+  })
+
   it('plays a question only after a gesture and sends the student answer for real feedback', async () => {
     vi.mocked(api.createConversation).mockResolvedValue({ id: 12, title: '面试练习' })
     vi.mocked(api.sendChat).mockResolvedValue({ role: 'assistant', content: '你提到的筛选条件值得先核对，也应检查关联粒度。' })
@@ -40,7 +68,7 @@ describe('data expert drawer', () => {
     expect(await screen.findByText('你提到的筛选条件值得先核对，也应检查关联粒度。')).toBeInTheDocument()
     expect(api.sendChat).toHaveBeenCalledWith(12, expect.arrayContaining([{ role: 'user', content: '我会先检查时间筛选条件' }]), false,
       expect.objectContaining({ context: expect.stringContaining('当前面试练习题：如果一份报表的结果和预期不同') }))
-    expect(screen.getByTestId('teacher')).toHaveAttribute('data-mood', 'encouraging')
+    expect(screen.getByRole('img', { name: '机器人' })).toHaveAttribute('data-mood', 'encouraging')
     expect(teacherVoice.speak).not.toHaveBeenCalled()
   })
 
@@ -49,7 +77,7 @@ describe('data expert drawer', () => {
     vi.mocked(api.createConversation).mockResolvedValue({ id: 13, title: '对话' })
     vi.mocked(api.sendChat).mockReturnValue(new Promise<api.ChatResult>((done) => { resolve = done }))
     const view = page()
-    fireEvent.click(screen.getByRole('switch', { name: '朗读老师回复' }))
+    fireEvent.click(screen.getByRole('switch', { name: '朗读回复' }))
     fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value: '等待中的问题' } })
     fireEvent.click(screen.getByRole('button', { name: /发\s*送/ }))
     await waitFor(() => expect(api.sendChat).toHaveBeenCalledTimes(1))

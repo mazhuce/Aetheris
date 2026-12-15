@@ -21,7 +21,7 @@ public final class LearningModels {
     }
 
     public record ProjectView(String code, String title, String summary, String level, String scenario,
-                              List<String> deliverables, int labCount, int passedLabs) {
+                              List<String> deliverables, int labCount, int passedLabs, String workspaceStep) {
     }
 
     public record ProjectDetail(String code, String title, String summary, String level, String scenario,

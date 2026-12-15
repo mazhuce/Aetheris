@@ -2,6 +2,7 @@ import {
   allNavChildren,
   defaultNavigationConfig,
   defaultModuleOf,
+  findChildIn,
   flattenNavigation,
   normalizeNavigationConfig,
   navModules,
@@ -86,7 +87,10 @@ describe('learner information architecture', () => {
     const admin = resolveNavigation('admin', defaultNavigationConfig())
 
     expect(viewer.find((module) => module.key === 'practice')?.children.map((child) => child.path))
-      .toEqual(['/learning/projects', '/learning/tasks'])
+      .toEqual(['/learning/projects'])
+    expect(findChildIn(viewer, '/learning/labs/de-l1-01')?.child.key).toBe('learning-home')
+    expect(findChildIn(viewer, '/learning/projects/proj-gmv')?.child.key).toBe('practice-projects')
+    expect(findChildIn(viewer, '/learning/tasks')).toBeUndefined()
     expect(admin.find((module) => module.key === 'development')?.label).toBe('数据开发')
   })
 

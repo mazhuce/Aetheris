@@ -1,14 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Avatar, Button, Dropdown } from 'antd'
-import { DownOutlined, PlusOutlined, UserOutlined } from '@ant-design/icons'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { DownOutlined, PlusOutlined, RobotOutlined, UserOutlined } from '@ant-design/icons'
+import { Link, useLocation } from 'react-router-dom'
+import { usePageNavigate } from '@/hooks/usePageNavigate'
 import { firstAvailablePath } from '@/constants/navigation'
 import { useNavigation } from '@/contexts/NavigationContext'
 import GlobalSearch from '@/components/GlobalSearch'
 import BrandMark from '@/components/BrandMark'
 import ExpertDrawer from '@/components/ExpertDrawer'
-import { INTERVIEW_PORTRAIT_ASSETS } from '@/components/interviewAssets'
-import '@/styles/expert-teacher.css'
 import { logout } from '@/api/auth'
 import { useAuthSession } from '@/hooks/useAuthSession'
 
@@ -20,7 +19,7 @@ const MORE_RESERVE = 64
 
 export default function TopNav() {
   const location = useLocation()
-  const navigate = useNavigate()
+  const navigate = usePageNavigate()
   const session = useAuthSession()
   const { modules, role, workspace, platformModules, findModule } = useNavigation(location.pathname)
   const username = session.status === 'authenticated' ? session.user.username : '用户'
@@ -79,15 +78,13 @@ export default function TopNav() {
     return () => observer.disconnect()
   }, [modules.length])
 
-  const handleLogout = async () => {
-    let logoutUnconfirmed = false
-    try {
-      await logout()
-    } catch (error) {
+  const handleLogout = () => {
+    logout().then(() => {
+      navigate('/login', { replace: true, state: { logoutUnconfirmed: false } })
+    }).catch((error: unknown) => {
       if ((error as { code?: string })?.code === 'SESSION_CHANGED') return
-      logoutUnconfirmed = true
-    }
-    navigate('/login', { replace: true, state: { logoutUnconfirmed } })
+      navigate('/login', { replace: true, state: { logoutUnconfirmed: true } })
+    })
   }
 
   const visibleModules = modules.slice(0, overflowAt)
@@ -97,16 +94,16 @@ export default function TopNav() {
   return (
     <>
       <header className="topnav">
-      <div className={EXPERT_DRAWER_ENABLED ? 'topnav-brand topnav-brand--teacher' : 'topnav-brand'}>
+      <div className="topnav-brand">
         {EXPERT_DRAWER_ENABLED ? (
           <button
             type="button"
-            className="topnav-logo topnav-logo--expert teacher-entry"
+            className="topnav-logo topnav-logo--expert"
             aria-label="打开平台服务专家"
-            title="林序 · 平台服务专家"
+            title="打开平台服务专家"
             onClick={() => setExpertOpen(true)}
           >
-            <img className="teacher-entry-portrait" src={`${INTERVIEW_PORTRAIT_ASSETS}portrait.webp`} alt="" />
+            <span className="topnav-expert-mark" aria-hidden="true"><RobotOutlined /></span>
           </button>
         ) : (
           <Link to="/" className="topnav-logo" aria-label="返回默认首页">

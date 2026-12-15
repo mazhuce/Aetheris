@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { usePageNavigate } from '@/hooks/usePageNavigate'
 import {
   Alert, App, Button, Col, Collapse, Descriptions, Divider, Drawer, Empty, Input, List, Row, Skeleton, Space,
   Steps, Table, Tag, Typography
@@ -12,12 +13,16 @@ import PageHeader from '@/components/PageHeader'
 import DataSurface from '@/components/DataSurface'
 import StatusBadge from '@/components/StatusBadge'
 import {
-  chatWithTutor, getLab, getTutorHistory, listSubmissions, requestHint, resetLab, startLab, submitLab,
+  chatWithTutor, getLab, getSubmission, getTutorHistory, listSubmissions, requestHint, resetLab, startLab, submitLab,
   type HintView, type LabDetail, type SubmissionView, type TutorMessage
 } from '@/api/learning'
 import { formatDateTime } from '@/utils/format'
 import { ErrorState } from '@/components/FeedbackState'
 import { courseLessons, coursePath } from './courseMap'
+import { difficultyLabel, roleGuides } from './roleGuide'
+import { projectExercises } from './projectBriefs'
+import { taskBriefs } from './taskBriefs'
+import WorkspaceTools from './WorkspaceTools'
 
 function labLoadError(error: unknown): string {
   const response = (error as { response?: { status?: number; data?: { message?: string } } })?.response
@@ -29,9 +34,42 @@ function labLoadError(error: unknown): string {
   return '任务加载失败，请稍后重试。'
 }
 
+function SubmissionReview({ item }: { item: SubmissionView }) {
+  const [detail, setDetail] = useState<SubmissionView>()
+  const [pending, setPending] = useState(false)
+  const [open, setOpen] = useState(false)
+  const { message } = App.useApp()
+
+  async function review() {
+    setPending(true)
+    try {
+      const record = detail ?? await getSubmission(item.id)
+      setDetail(record)
+      setOpen(true)
+    } catch {
+      message.error('暂时无法读取这次提交，请重试。')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <>
+      <Button type="link" size="small" loading={pending} onClick={review}>查看记录</Button>
+      <Drawer title={`第 ${item.attempt} 次提交`} open={open} onClose={() => setOpen(false)}>
+        <Typography.Paragraph>{detail?.result?.summary}</Typography.Paragraph>
+        <strong>提交的 SQL</strong>
+        <pre className="learn-review-text">{detail?.sql}</pre>
+        <strong>我的核对说明</strong>
+        <p className="learn-review-text">{detail?.notes || '这次没有填写说明。'}</p>
+      </Drawer>
+    </>
+  )
+}
+
 export default function LearningLabPage() {
   const { code = '' } = useParams()
-  const navigate = useNavigate()
+  const navigate = usePageNavigate()
   const [searchParams] = useSearchParams()
   const lessonId = searchParams.get('lesson')
   const relatedLessons = courseLessons.filter((item) => item.practice.some((exercise) => exercise.code === code))
@@ -40,18 +78,22 @@ export default function LearningLabPage() {
   const { message, modal } = App.useApp()
   const [lab, setLab] = useState<LabDetail | null>(null)
   const projectCode = searchParams.get('project')
+  const elective = roleGuides[searchParams.get('elective') ?? '']?.electives?.some(([id]) => id === code)
   const fromProject = lab?.code === code && projectCode !== null && lab.projectCode === projectCode
   const projectLesson = fromProject && courseLessons.find((item) =>
     item.id === lessonId && item.project?.code === projectCode
   )
   const backPath = fromProject
     ? `/learning/projects/${projectCode}${projectLesson ? `?lesson=${projectLesson.id}` : ''}`
-    : lesson ? `${coursePath}/${lesson.id}` : '/learning/tasks'
-  const backLabel = fromProject ? '返回实战项目' : lesson ? '返回课程章节' : '返回实训任务'
+    : lesson ? `${coursePath}/${lesson.id}` : '/learning'
+  const backLabel = fromProject ? '返回实战项目' : lesson ? '返回课程章节' : '返回岗位实训'
   const [sql, setSql] = useState('')
+  const [notes, setNotes] = useState('')
   const [result, setResult] = useState<SubmissionView | null>(null)
   const [hint, setHint] = useState<HintView | null>(null)
   const [submissions, setSubmissions] = useState<SubmissionView[]>([])
+  const [historyState, setHistoryState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const historyRequest = useRef(0)
   const [tutorOpen, setTutorOpen] = useState(false)
   const [tutorMessages, setTutorMessages] = useState<TutorMessage[]>([])
   const [tutorInput, setTutorInput] = useState('')
@@ -62,23 +104,35 @@ export default function LearningLabPage() {
   const [starting, setStarting] = useState(false)
   const [submitting, setSubmitting] = useState(false)
 
+  const refreshHistory = useCallback(() => {
+    const request = ++historyRequest.current
+    setHistoryState('loading')
+    listSubmissions(code).then((history) => {
+      if (request !== historyRequest.current) return
+      setSubmissions(history)
+      setHistoryState('ready')
+    }).catch(() => {
+      if (request === historyRequest.current) setHistoryState('error')
+    })
+  }, [code])
+
   const refresh = useCallback(async () => {
     setLoading(true)
+    refreshHistory()
     try {
-      const [detail, history] = await Promise.all([getLab(code), listSubmissions(code)])
+      const detail = await getLab(code)
       setLoadError(undefined)
       setLab(detail)
-      setSubmissions(history)
       setSql((current) => (current.trim().length > 0 ? current : detail.starterSql ?? ''))
     } catch (error) {
       setLoadError(labLoadError(error))
     } finally {
       setLoading(false)
     }
-  }, [code, message])
+  }, [code, refreshHistory])
 
   useEffect(() => {
-    void refresh()
+    refresh().catch(() => setLoadError('任务加载失败，请稍后重试。'))
   }, [refresh])
 
   const handleStart = async () => {
@@ -121,7 +175,7 @@ export default function LearningLabPage() {
     }
     setSubmitting(true)
     try {
-      const submission = await submitLab(code, sql)
+      const submission = notes.trim() ? await submitLab(code, sql, notes.trim()) : await submitLab(code, sql)
       setResult(submission)
       if (submission.passed) message.success(`任务通过，得分 ${submission.score}`)
       else message.warning(`本次得分 ${submission.score}，请查看反馈`)
@@ -196,11 +250,14 @@ export default function LearningLabPage() {
     return <Empty description="任务不存在或尚未发布" />
   }
 
+  const brief = taskBriefs[lab.code]
+  const projectExercise = projectExercises[lab.code]
+  const check = brief?.check ?? projectExercise?.check
   return (
     <>
       <PageHeader
-        title={lab.title}
-        description={lab.summary}
+        title={projectExercise?.title ?? lab.title}
+        description={lab.scenario ? lab.summary : brief?.request ?? lab.summary}
         extra={
           <Space>
             <Button icon={<ArrowLeftOutlined />} onClick={() => navigate(backPath)}>{backLabel}</Button>
@@ -210,7 +267,8 @@ export default function LearningLabPage() {
         meta={
           <Space wrap>
             <Tag>{lab.level}</Tag>
-            <Tag>{lab.difficulty}</Tag>
+            <Tag>{difficultyLabel(lab.difficulty)}</Tag>
+            {elective && <Tag>跨岗位选练</Tag>}
             {lab.taskType === 'SQL_WRITE' && <Tag color="orange">写任务</Tag>}
             <Tag>{lab.estimatedMinutes} 分钟</Tag>
             <Tag>通过线 {lab.passScore}</Tag>
@@ -229,6 +287,7 @@ export default function LearningLabPage() {
           <DataSurface title="题目要求" label="题目要求">
             {lab.scenario && <Typography.Paragraph type="secondary">{lab.scenario}</Typography.Paragraph>}
             {lab.objective && <Typography.Paragraph className="learn-lab-requirements">{lab.objective}</Typography.Paragraph>}
+            {check && <p className="learn-check"><strong>动手核对</strong>{check}</p>}
             {lab.steps.length > 0 && (
               <Collapse
                 size="small"
@@ -291,11 +350,6 @@ export default function LearningLabPage() {
               <Descriptions.Item label="评分维度">
                 {lab.rubric.map((item) => <Tag key={item.key}>{item.name} {item.weight}%</Tag>)}
               </Descriptions.Item>
-              {lab.relatedFeatures?.length ? (
-                <Descriptions.Item label="对应系统功能">
-                  <span className="learn-meta-features">{lab.relatedFeatures.join(' · ')}</span>
-                </Descriptions.Item>
-              ) : null}
               <Descriptions.Item label="课程版本">v{lab.version}</Descriptions.Item>
             </Descriptions>
           </DataSurface>
@@ -327,6 +381,7 @@ export default function LearningLabPage() {
                 : '提交一条查询，直接写题目给出的表名。系统会运行查询并检查结果。'}
             />
             <Input.TextArea
+              aria-label="练习 SQL"
               value={sql}
               onChange={(event) => setSql(event.target.value)}
               rows={14}
@@ -334,6 +389,18 @@ export default function LearningLabPage() {
               style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--font-body)' }}
               placeholder="-- 从 SELECT 开始，逐步加入过滤、去重或聚合"
             />
+            <details className="learn-notes">
+              <summary>写下核对说明（选填）</summary>
+              <Input.TextArea
+                aria-label="我的核对说明"
+                value={notes}
+                onChange={(event) => setNotes(event.target.value)}
+                maxLength={2000}
+                rows={3}
+                placeholder="你核对了哪条记录？结果为什么可信？请勿填写真实个人信息。"
+              />
+              <span className="learn-tool-help">随本次 SQL 一起保存，可在提交记录中查看，不计分。</span>
+            </details>
             <Space style={{ marginTop: 12 }} wrap>
               {!lab.sandboxActive && (
                 <Button type="primary" icon={<PlayCircleOutlined />} loading={starting} onClick={() => void handleStart()}>
@@ -346,9 +413,11 @@ export default function LearningLabPage() {
               <Button icon={<BulbOutlined />} onClick={() => void handleHint()}>获取提示</Button>
               <Button icon={<RobotOutlined />} onClick={() => void openTutor()}>AI 导师</Button>
               <Button danger icon={<ReloadOutlined />} onClick={handleReset}>重置沙箱</Button>
-              {lab.bestScore !== undefined && <Typography.Text type="secondary">历史最高 {lab.bestScore} 分</Typography.Text>}
+              {lab.bestScore != null && <Typography.Text type="secondary">历史最高 {lab.bestScore} 分</Typography.Text>}
             </Space>
           </DataSurface>
+
+          <WorkspaceTools code={lab.code} />
 
           {result?.result && (
             <DataSurface title="判分结果" label="判分结果" style={{ marginTop: 16 }}>
@@ -380,13 +449,13 @@ export default function LearningLabPage() {
                   <Link to={`${coursePath}/${reviewLesson.id}`}>复习教材 · {reviewLesson.title}</Link>
                 )}
                 {result.result.passed && (
-                  <Space>
-                    {!lesson && !fromProject && lab.prevLabCode && (
+                  <Space wrap>
+                    {!lesson && !fromProject && !elective && lab.prevLabCode && (
                       <Button onClick={() => navigate(`/learning/labs/${lab.prevLabCode}`)}>
                         上一题：{lab.prevLabTitle}
                       </Button>
                     )}
-                    {!lesson && !fromProject && lab.nextLabCode ? (
+                    {!lesson && !fromProject && !elective && lab.nextLabCode ? (
                       <Button type="primary" onClick={() => navigate(`/learning/labs/${lab.nextLabCode}`)}>
                         下一题：{lab.nextLabTitle}
                       </Button>
@@ -422,9 +491,16 @@ export default function LearningLabPage() {
           )}
 
           <DataSurface title="提交时间线" label="提交时间线" style={{ marginTop: 16 }}>
-            {submissions.length === 0 ? <Typography.Text type="secondary">还没有提交记录。</Typography.Text> : (
+            {historyState === 'error' && (
+              <Alert type="warning" message="提交记录暂时无法读取"
+                action={<Button size="small" onClick={refreshHistory}>重试读取记录</Button>} />
+            )}
+            {historyState === 'loading' && <Typography.Text type="secondary">正在读取提交记录…</Typography.Text>}
+            {historyState === 'ready' && submissions.length === 0 && <Typography.Text type="secondary">还没有提交记录。</Typography.Text>}
+            {submissions.length > 0 && (
               <List
                 size="small"
+                rowKey="id"
                 dataSource={submissions}
                 renderItem={(item) => (
                   <List.Item>
@@ -435,6 +511,7 @@ export default function LearningLabPage() {
                         {item.passed ? '通过' : item.status}
                       </StatusBadge>
                     </Space>
+                    <SubmissionReview item={item} />
                   </List.Item>
                 )}
               />

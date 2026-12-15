@@ -601,16 +601,25 @@ public class LearningRepository {
                 """, code);
     }
 
-    public List<LearningModels.ProjectView> listProjects() {
+    public List<LearningModels.ProjectView> listProjects(long uid) {
         return jdbc.query("""
                 SELECT p.code, p.title, p.summary, p.level, p.scenario, p.deliverables::text AS deliverables,
+                       CASE WHEN w.learner_uid IS NULL THEN NULL
+                            WHEN w.state #>> '{stages,clean,stale}' IS DISTINCT FROM 'false' THEN 'clean'
+                            WHEN w.state #>> '{stages,store,stale}' IS DISTINCT FROM 'false' THEN 'store'
+                            WHEN w.state #>> '{stages,daily,stale}' IS DISTINCT FROM 'false' THEN 'daily'
+                            WHEN w.state #>> '{published,stale}' IS DISTINCT FROM 'false' THEN 'publish'
+                            WHEN w.state ->> 'late' = 'true' THEN 'done'
+                            ELSE 'late' END AS workspace_step,
                        (SELECT COUNT(*) FROM learning.lab l WHERE l.project_code = p.code AND l.status = 'published') AS lab_count
                   FROM learning.project p
+                  LEFT JOIN learning.gmv_workspace w ON p.code = 'proj-gmv' AND w.learner_uid = ?
                  WHERE p.status = 'published'
                  ORDER BY p.order_no, p.id
                 """, (rs, index) -> new LearningModels.ProjectView(rs.getString("code"), rs.getString("title"),
                 rs.getString("summary"), rs.getString("level"), rs.getString("scenario"),
-                Json.readStringList(rs.getString("deliverables")), rs.getInt("lab_count"), 0));
+                Json.readStringList(rs.getString("deliverables")), rs.getInt("lab_count"), 0,
+                rs.getString("workspace_step")), uid);
     }
 
     public Optional<LearningModels.ProjectView> findProject(String code) {
@@ -620,7 +629,7 @@ public class LearningRepository {
                   FROM learning.project p WHERE p.code = ?
                 """, (rs, index) -> new LearningModels.ProjectView(rs.getString("code"), rs.getString("title"),
                 rs.getString("summary"), rs.getString("level"), rs.getString("scenario"),
-                Json.readStringList(rs.getString("deliverables")), rs.getInt("lab_count"), 0), code)
+                Json.readStringList(rs.getString("deliverables")), rs.getInt("lab_count"), 0, null), code)
                 .stream().findFirst();
     }
 

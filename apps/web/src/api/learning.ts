@@ -215,7 +215,9 @@ export interface LearningEventSummary {
 export const trackLearningEvent = (
   event: string,
   extra?: { pathCode?: string; labCode?: string; payload?: string }
-) => http.post('/api/learning/events', { event, ...extra }).catch(() => undefined)
+) => {
+  http.post('/api/learning/events', { event, ...extra }).catch(() => undefined)
+}
 
 export const registerAdminDataset = (input: {
   code: string
@@ -241,8 +243,8 @@ export const getCourseProgress = (signal?: AbortSignal) =>
 export const saveCourseProgress = (lessonId: string, action: CourseProgressAction) =>
   http.put<CourseProgressView>(`/api/learning/course-progress/${encodeURIComponent(lessonId)}`, { action }).then((res) => res.data)
 
-export const getLearningPath = (code: string) =>
-  http.get<LearningPathDetail>(`/api/learning/paths/${code}`).then((res) => res.data)
+export const getLearningPath = (code: string, signal?: AbortSignal) =>
+  http.get<LearningPathDetail>(`/api/learning/paths/${code}`, { signal }).then((res) => res.data)
 
 export const getLab = (code: string) => http.get<LabDetail>(`/api/learning/labs/${code}`).then((res) => res.data)
 
@@ -275,9 +277,11 @@ export interface ProjectView {
   deliverables: string[]
   labCount: number
   passedLabs: number
+  workspaceStep?: 'clean' | 'store' | 'daily' | 'publish' | 'late' | 'done' | null
 }
 
-export interface ProjectDetail extends ProjectView {
+// 详情接口只返回逐题记录，任务总数和通过数是项目列表独有的字段。
+export interface ProjectDetail extends Omit<ProjectView, 'labCount' | 'passedLabs' | 'workspaceStep'> {
   labs: LabCard[]
 }
 

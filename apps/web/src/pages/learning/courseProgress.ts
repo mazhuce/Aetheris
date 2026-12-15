@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getCourseProgress, saveCourseProgress, type CourseProgressAction } from '@/api/learning'
 import { captureSession, isCurrentSession, type SessionStamp } from '@/auth/authState'
 import { useAuthSession } from '@/hooks/useAuthSession'
@@ -36,6 +36,7 @@ interface ProgressChange {
 export function useSaveCourseProgress(generation: number) {
   const queryClient = useQueryClient()
   return useMutation({
+    mutationKey: progressKey(generation),
     // 同一会话的快速切页应按发起顺序记录，返回时不会被较早的 visit 覆盖。
     scope: { id: `course-progress:${generation}` },
     mutationFn: ({ lessonId, action, session }: ProgressChange) => {
@@ -51,6 +52,24 @@ export function useSaveCourseProgress(generation: number) {
       if (isCurrentSession(session)) queryClient.setQueryData(key, progress)
     }
   })
+}
+
+// 路由切换会重新挂载课程页。按章节和操作分别取最近一次写入，避免“已读”覆盖自测失败。
+export function useFailedCourseActions(generation: number, lessonId?: string) {
+  const writes = useMutationState({
+    filters: { mutationKey: progressKey(generation), exact: true },
+    select: ({ state }) => ({
+      change: state.variables as ProgressChange | undefined,
+      failed: state.status === 'error'
+    })
+  })
+  const failed = new Set<CourseProgressAction>()
+  for (const { change, failed: error } of writes) {
+    if (!change || change.lessonId !== lessonId) continue
+    if (error) failed.add(change.action)
+    else failed.delete(change.action)
+  }
+  return [...failed]
 }
 
 export function courseProgressChange(lessonId: string, action: CourseProgressAction): ProgressChange {

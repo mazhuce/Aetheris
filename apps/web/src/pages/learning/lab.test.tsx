@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { App as AntdApp } from 'antd'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/api/learning'
@@ -8,6 +8,7 @@ import LearningLabPage from './lab'
 vi.mock('@/api/learning', () => ({
   chatWithTutor: vi.fn(),
   getLab: vi.fn(),
+  getSubmission: vi.fn(),
   getTutorHistory: vi.fn(),
   listSubmissions: vi.fn(),
   requestHint: vi.fn(),
@@ -16,13 +17,19 @@ vi.mock('@/api/learning', () => ({
   submitLab: vi.fn()
 }))
 
+// BasicLayout remounts the page when the path changes, but not for a query change.
+function LabRoute() {
+  const { pathname } = useLocation()
+  return <LearningLabPage key={pathname} />
+}
+
 function page(path = '/learning/labs/l1-sales') {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <AntdApp>
         <Routes>
-          <Route path="/learning/labs/:code" element={<LearningLabPage />} />
-          <Route path="/learning/tasks" element={<h1>实训任务列表</h1>} />
+          <Route path="/learning/labs/:code" element={<LabRoute />} />
+          <Route path="/learning" element={<h1>岗位实训列表</h1>} />
           <Route path="/learning/course/metrics" element={<h1>支付成功率教材</h1>} />
           <Route path="/learning/projects/:code" element={<h1>实战项目详情</h1>} />
         </Routes>
@@ -63,7 +70,43 @@ describe('learning lab request state', () => {
 
     expect(await screen.findByRole('link', { name: '支付成功率与经营分析' }))
       .toHaveAttribute('href', '/learning/course/metrics')
-    expect(screen.getByRole('button', { name: /返回实训任务/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /返回岗位实训/ })).toBeInTheDocument()
+  })
+
+  it('keeps a cross-role exercise attached to the original role and offers a concrete self-check', async () => {
+    vi.mocked(api.getLab).mockResolvedValue({ ...baseLab, code: 'dg-l2-02', nextLabCode: 'dg-l2-03' })
+    vi.mocked(api.listSubmissions).mockResolvedValue([])
+    vi.mocked(api.submitLab).mockResolvedValue({
+      id: 4, labCode: 'dg-l2-02', attempt: 1, status: 'graded', passed: true,
+      result: { score: 100, passed: true, summary: '已核对', items: [], sampleColumns: [], sampleRows: [], hints: [] }
+    })
+    page('/learning/labs/dg-l2-02?elective=de-basic')
+    expect(await screen.findByText('跨岗位选练')).toBeInTheDocument()
+    expect(screen.getByText('动手核对')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /提交判分/ }))
+    const result = await screen.findByRole('region', { name: '判分结果' })
+    expect(within(result).queryByRole('button', { name: /下一题/ })).toBeNull()
+    fireEvent.click(within(result).getByRole('button', { name: '返回岗位实训' }))
+    expect(await screen.findByRole('heading', { name: '岗位实训列表' })).toBeInTheDocument()
+  })
+
+  it('saves the optional check and reads submission details on demand without replacing the current SQL', async () => {
+    const record = { id: 7, labCode: baseLab.code, attempt: 2, status: 'graded', score: 88, passed: true }
+    vi.mocked(api.getLab).mockResolvedValue(baseLab)
+    vi.mocked(api.listSubmissions).mockResolvedValue([record])
+    vi.mocked(api.submitLab).mockResolvedValue(record)
+    vi.mocked(api.getSubmission).mockResolvedValue({ ...record, notes: '按门店核对过', sql: 'SELECT 1' })
+    page()
+    fireEvent.click(await screen.findByText('写下核对说明（选填）'))
+    fireEvent.change(screen.getByLabelText('我的核对说明'), { target: { value: '  按门店核对过 ' } })
+    fireEvent.click(screen.getByRole('button', { name: /提交判分/ }))
+    await waitFor(() => expect(api.submitLab).toHaveBeenCalledWith(baseLab.code, baseLab.starterSql, '按门店核对过'))
+    expect(api.getSubmission).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole('button', { name: '查看记录' }))
+    expect(await screen.findByText('SELECT 1')).toBeInTheDocument()
+    expect(api.getSubmission).toHaveBeenCalledWith(7)
+    expect(within(screen.getByRole('dialog')).getByText('按门店核对过')).toBeInTheDocument()
+    expect(screen.getByLabelText('练习 SQL')).toHaveValue(baseLab.starterSql)
   })
 
   it('returns a project exercise to its own project', async () => {
@@ -142,8 +185,49 @@ describe('learning lab request state', () => {
     fireEvent.click(await screen.findByRole('button', { name: /提交判分/ }))
 
     const result = await screen.findByRole('region', { name: '判分结果' })
-    fireEvent.click(within(result).getByRole('button', { name: '返回实训任务' }))
-    expect(await screen.findByRole('heading', { name: '实训任务列表' })).toBeInTheDocument()
+    fireEvent.click(within(result).getByRole('button', { name: '返回岗位实训' }))
+    expect(await screen.findByRole('heading', { name: '岗位实训列表' })).toBeInTheDocument()
+  })
+  it('keeps SQL editable when the submission history fails and retries only the history', async () => {
+    vi.mocked(api.getLab).mockResolvedValue(baseLab)
+    vi.mocked(api.listSubmissions).mockRejectedValueOnce(new Error('history unavailable'))
+      .mockResolvedValueOnce([{ id: 5, labCode: baseLab.code, attempt: 3, status: 'graded', score: 80, passed: true }])
+    page()
+
+    const editor = await screen.findByRole('textbox', { name: '练习 SQL' })
+    fireEvent.change(editor, { target: { value: 'SELECT amount FROM orders_raw' } })
+    expect(screen.queryByText('还没有提交记录。')).not.toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: '重试读取记录' }))
+    expect(await screen.findByText('第 3 次')).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: '练习 SQL' })).toHaveValue('SELECT amount FROM orders_raw')
+    expect(api.getLab).toHaveBeenCalledTimes(1)
+    expect(api.listSubmissions).toHaveBeenCalledTimes(2)
+  })
+  it('opens the next lab with its own starter SQL and clears the previous feedback', async () => {
+    vi.mocked(api.getLab).mockImplementation(async (code) => code === 'l1-sales'
+      ? { ...baseLab, nextLabCode: 'l1-sales-2', nextLabTitle: '热销品类' }
+      : { ...baseLab, code, title: '热销品类', starterSql: 'SELECT category FROM products' })
+    vi.mocked(api.listSubmissions).mockResolvedValue([])
+    vi.mocked(api.requestHint).mockResolvedValue({ level: 1, title: '订单提示', message: '核对订单状态', lastHint: false })
+    vi.mocked(api.submitLab).mockResolvedValue({
+      id: 3, labCode: 'l1-sales', attempt: 1, status: 'graded', score: 100, passed: true,
+      result: { score: 100, passed: true, summary: '订单查询已通过', items: [],
+        sampleColumns: [], sampleRows: [], hints: [] }
+    })
+    page()
+
+    fireEvent.change(await screen.findByRole('textbox', { name: '练习 SQL' }), { target: { value: 'SELECT amount FROM orders_raw' } })
+    fireEvent.click(screen.getByRole('button', { name: /获取提示/ }))
+    expect(await screen.findByText('核对订单状态')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /提交判分/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /下一题：热销品类/ }))
+
+    expect(await screen.findByText('热销品类', { selector: 'h1' })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: '练习 SQL' })).toHaveValue('SELECT category FROM products')
+    expect(screen.queryByRole('region', { name: '判分结果' })).not.toBeInTheDocument()
+    expect(screen.queryByText('核对订单状态')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /提交判分/ }))
+    await waitFor(() => expect(api.submitLab).toHaveBeenLastCalledWith('l1-sales-2', 'SELECT category FROM products'))
   })
   it('renders the rule hint returned by the service', async () => {
     vi.mocked(api.getLab).mockResolvedValue({

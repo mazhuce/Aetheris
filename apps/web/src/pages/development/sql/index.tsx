@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
-import { App, Button, Input, Select, Table, Tabs, Typography } from 'antd'
-import type { TableColumnsType } from 'antd'
-import { CaretRightOutlined, ClearOutlined, PlusOutlined } from '@ant-design/icons'
+import { App, Button, Select, Space, Tabs, Typography } from 'antd'
+import { Link } from 'react-router-dom'
+import { gmvWorkspacePath } from '@/constants/navigation'
+import { QueryTable, SqlEditor } from './QueryPanel'
+import { PlusOutlined } from '@ant-design/icons'
 import PageHeader from '@/components/PageHeader'
-import PageToolbar from '@/components/PageToolbar'
 import DataSurface from '@/components/DataSurface'
 import StatusBadge from '@/components/StatusBadge'
 import { listDataSources, runAdhocQuery, type AdhocQueryResult, type DataSource } from '@/api/metadata'
-
-const MAX_SQL_LENGTH = 4000
 
 /** 一个查询页签的完整状态：数据源 + SQL + 结果互不干扰，切换页签即恢复现场。 */
 interface QueryTab {
@@ -31,7 +30,7 @@ function newTab(): QueryTab {
 export default function SqlDevelopmentPage() {
   const { message } = App.useApp()
   const [dataSources, setDataSources] = useState<DataSource[]>([])
-  const [tabs, setTabs] = useState<QueryTab[]>([newTab()])
+  const [tabs, setTabs] = useState<QueryTab[]>(() => [newTab()])
   const [activeKey, setActiveKey] = useState<string>()
 
   useEffect(() => {
@@ -48,8 +47,6 @@ export default function SqlDevelopmentPage() {
       setActiveKey(tabs[tabs.length - 1].key)
     }
   }, [tabs]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const activeTab = tabs.find((tab) => tab.key === activeKey) ?? tabs[0]
 
   const patchTab = useCallback((key: string, patch: Partial<QueryTab>) => {
     setTabs((current) => current.map((tab) => (tab.key === key ? { ...tab, ...patch } : tab)))
@@ -74,44 +71,25 @@ export default function SqlDevelopmentPage() {
     }
   }
 
-  const columns: TableColumnsType<Record<string, unknown>> = activeTab?.result?.columns
-    ? activeTab.result.columns.map((name) => ({
-        title: name,
-        dataIndex: name,
-        key: name,
-        ellipsis: true,
-        width: 160,
-        render: (value: unknown) =>
-          value === null || value === undefined
-            ? <Typography.Text type="secondary">NULL</Typography.Text>
-            : <Typography.Text style={{ fontSize: 'var(--font-body)' }}>{String(value)}</Typography.Text>
-      }))
-    : []
-
-  const resultRows = activeTab?.result?.rows
-    ? activeTab.result.rows.map((row) => {
-        const record: Record<string, unknown> = {}
-        activeTab.result!.columns.forEach((name, index) => { record[name] = row[index] })
-        return record
-      })
-    : []
-
   return (
     <div className="sql-development-page">
       <PageHeader
         description="面向数据开发的 SQL 工作台：多页签独立编辑与执行，页签间数据源、语句与结果互不干扰。与即席查询共用同一套只读守卫（仅 SELECT / SHOW / DESCRIBE / EXPLAIN）。"
         extra={
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={() => {
-              const fresh = newTab()
-              setTabs((current) => [...current, fresh])
-              setActiveKey(fresh.key)
-            }}
-          >
-            新建查询
-          </Button>
+          <Space wrap>
+            <Link to={gmvWorkspacePath}>成交日报实训</Link>
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => {
+                const fresh = newTab()
+                setTabs((current) => [...current, fresh])
+                setActiveKey(fresh.key)
+              }}
+            >
+              新建查询
+            </Button>
+          </Space>
         }
       />
 
@@ -131,38 +109,13 @@ export default function SqlDevelopmentPage() {
           closable: tabs.length > 1,
           children: (
             <div className="sql-tab-pane">
-              <DataSurface
+              <SqlEditor
                 title={tab.name}
                 description="选择数据源并执行只读查询，结果区可滚动查看完整记录"
-                label={`SQL 编辑器 ${tab.name}`}
-                extra={
-                  <StatusBadge tone={tab.datasourceId ? 'success' : 'neutral'} dot={false}>
-                    {tab.datasourceId ? '已连接 · 只读' : '未选择数据源'}
-                  </StatusBadge>
-                }
-              >
-                <PageToolbar
-                  label={`查询操作区 ${tab.name}`}
-                  actions={
-                    <>
-                      <Button
-                        icon={<ClearOutlined />}
-                        onClick={() => patchTab(tab.key, { sql: '', result: undefined, error: undefined })}
-                      >
-                        清空
-                      </Button>
-                      <Button
-                        type="primary"
-                        icon={<CaretRightOutlined />}
-                        loading={tab.running}
-                        disabled={tab.running || !tab.datasourceId || !tab.sql.trim() || tab.sql.length > MAX_SQL_LENGTH}
-                        onClick={() => void handleRun(tab)}
-                      >
-                        执行查询
-                      </Button>
-                    </>
-                  }
-                >
+                connection={<StatusBadge tone={tab.datasourceId ? 'success' : 'neutral'} dot={false}>
+                  {tab.datasourceId ? '已连接 · 只读' : '未选择数据源'}
+                </StatusBadge>}
+                controls={
                   <div className="filter-item filter-item-grow">
                     <span>数据源</span>
                     <Select
@@ -178,20 +131,14 @@ export default function SqlDevelopmentPage() {
                       className="filter-control-full"
                     />
                   </div>
-                </PageToolbar>
-
-                <div className="sql-editor-area">
-                  <Input.TextArea
-                    rows={6}
-                    value={tab.sql}
-                    onChange={(event) => patchTab(tab.key, { sql: event.target.value })}
-                    placeholder={'-- 只读查询，例如：\nSELECT * FROM dwd_orders_detail WHERE dt = \'2026-09-01\' LIMIT 100'}
-                    className="code-input"
-                    maxLength={MAX_SQL_LENGTH}
-                    showCount
-                  />
-                </div>
-              </DataSurface>
+                }
+                sql={tab.sql}
+                onChange={(sql) => patchTab(tab.key, { sql })}
+                onClear={() => patchTab(tab.key, { sql: '', result: undefined, error: undefined })}
+                running={tab.running}
+                disabled={!tab.datasourceId}
+                onRun={() => void handleRun(tab)}
+              />
 
               {tab.error && (
                 <DataSurface title="执行错误" label={`错误信息 ${tab.name}`}>
@@ -206,14 +153,7 @@ export default function SqlDevelopmentPage() {
                   label={`查询结果 ${tab.name}`}
                   className="sql-result-surface"
                 >
-                  <Table<Record<string, unknown>>
-                    rowKey={(_, index) => String(index)}
-                    columns={columns}
-                    dataSource={resultRows}
-                    scroll={{ x: 'max-content' }}
-                    pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (total) => `共 ${total} 行` }}
-                    locale={{ emptyText: '查询没有返回数据' }}
-                  />
+                  <QueryTable result={tab.result} />
                 </DataSurface>
               )}
             </div>

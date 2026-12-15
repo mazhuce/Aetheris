@@ -9,6 +9,8 @@ import {
 } from 'react'
 import {
   NAVIGATION_CONFIG_KEY,
+  gmvWorkspacePath,
+  trainingModule,
   defaultNavigationConfig,
   canOpenPlatformItem,
   findChildIn,
@@ -159,10 +161,12 @@ export function useNavigation(pathname = ''): ResolvedNavigation {
   return useMemo(() => {
     const access = result?.access ?? { resources: [], manage: role === 'admin' }
     const matched = matchPlatformItem(pathname)
-    const workspace = pathname === '/platform' || !!matched || ((!pathname || pathname === '/settings' || pathname === '/account') && role === 'admin')
+    const training = pathname === gmvWorkspacePath
+    const workspace = training || pathname === '/platform' || !!matched || ((!pathname || pathname === '/settings' || pathname === '/account') && role === 'admin')
       ? 'platform' : 'learning'
     const platformModules = resolveNavigation(role, config, access, 'platform')
-    const modules = workspace === 'platform' ? platformModules : resolveNavigation(role, config, access, 'learning')
+    const modules = training ? [trainingModule, ...platformModules]
+      : workspace === 'platform' ? platformModules : resolveNavigation(role, config, access, 'learning')
     const items = flattenNavigation(modules)
     const findChild = (path: string) => findChildIn(modules, path)
 

@@ -50,23 +50,15 @@
   font-size: var(--font-page);
 }
 
-.topnav-logo--expert .brand-mark {
-  animation: topnav-logo-blink 1s ease-in-out;
+.topnav-logo--expert {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
 }
 
-@keyframes topnav-logo-blink {
-  0%, 100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .topnav-logo--expert .brand-mark {
-    animation: none;
-  }
+.topnav-logo--expert:hover .topnav-expert-mark {
+  background: var(--bg-hover);
 }
 
 .topnav-logo {

@@ -10,6 +10,7 @@ export default function SubNav() {
   if (!matched) return null
 
   const { module, child } = matched
+  if (module.children.length === 1 && module.label === child.label) return null
 
   return (
     <div className="subnav">

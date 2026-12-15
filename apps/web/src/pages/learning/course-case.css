@@ -1,0 +1,123 @@
+#case-practice {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.course-case .data-surface-content {
+  max-width: min(60em, 100%);
+  font-size: var(--font-section);
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.course-case p {
+  margin: 0;
+}
+
+.case-sheet {
+  max-width: 100%;
+  overflow-x: auto;
+  margin-block: var(--space-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.case-sheet table {
+  min-width: 100%;
+  width: max-content;
+  border-collapse: collapse;
+  font-size: var(--font-body);
+  overflow-wrap: normal;
+}
+
+.case-sheet th,
+.case-sheet td {
+  text-align: left;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.case-sheet th {
+  white-space: nowrap;
+  background: var(--bg-app);
+}
+
+.case-sheet td {
+  min-width: 4em;
+  max-width: 30em;
+  overflow-wrap: anywhere;
+}
+
+.case-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(9em, 16em);
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  max-width: 46em;
+  margin-bottom: var(--space-3);
+}
+
+.case-feedback {
+  grid-column: 1 / -1;
+  color: var(--text-secondary);
+  font-size: var(--font-body);
+}
+
+.case-feedback summary {
+  cursor: pointer;
+  color: var(--text-primary);
+}
+
+.case-summary:not(:empty) {
+  display: block;
+  margin-block: var(--space-2);
+  font-size: var(--font-body);
+  color: var(--text-secondary);
+}
+
+.case-decision {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.case-decision h3 {
+  margin: 0;
+  font-size: var(--font-section);
+}
+
+.case-decision .ant-radio-group {
+  display: grid;
+  gap: var(--space-3);
+  margin-block: var(--space-3);
+}
+
+.case-decision p {
+  padding: var(--space-3);
+  margin-top: var(--space-3);
+  border-radius: var(--radius-md);
+  font-size: var(--font-body);
+}
+
+.case-pass {
+  background: var(--success-subtle);
+}
+
+.case-retry {
+  background: var(--warning-subtle);
+}
+
+@media (max-width: 650px) {
+  .case-sheet td {
+    min-width: 5em;
+    padding-inline: var(--space-2);
+  }
+
+  .case-field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+
+  .course-case .section-header {
+    flex-wrap: wrap;
+  }
+}

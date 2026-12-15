@@ -52,6 +52,15 @@ export interface NavModule {
   children: NavChild[]
 }
 
+// 只在打开教学连接时加入数据工作区。它没有业务数据源，也不参与授权判定。
+export const gmvWorkspacePath = '/development/training/gmv'
+export const trainingModule: NavModule = {
+  key: 'training-data',
+  label: '数据工作区 · 实训',
+  icon: <DatabaseOutlined />,
+  children: [{ key: 'training-gmv', label: '数据工作区 · 实训', path: gmvWorkspacePath, exact: true, status: 'available' }]
+}
+
 export const navModules: NavModule[] = [
   {
     key: 'learning',
@@ -60,16 +69,15 @@ export const navModules: NavModule[] = [
     children: [
       { key: 'learning-overview', label: '学习首页', path: '/learning/overview', status: 'available' },
       { key: 'learning-course', label: '课程教材', path: '/learning/course', status: 'available' },
-      { key: 'learning-home', label: '岗位路径', path: '/learning', status: 'available', exact: true }
+      { key: 'learning-home', label: '岗位实训', path: '/learning', routePrefix: '/learning/labs', status: 'available' }
     ]
   },
   {
     key: 'practice',
-    label: '项目实训',
+    label: '实战项目',
     icon: <ExperimentOutlined />,
     children: [
-      { key: 'practice-projects', label: '实战项目', path: '/learning/projects', status: 'available' },
-      { key: 'practice-tasks', label: '实训任务', path: '/learning/tasks', routePrefix: '/learning/labs', status: 'available' }
+      { key: 'practice-projects', label: '实战项目', path: '/learning/projects', status: 'available' }
     ]
   },
   {

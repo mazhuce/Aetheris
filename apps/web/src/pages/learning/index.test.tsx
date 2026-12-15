@@ -7,15 +7,13 @@ import LearningCenterPage from './index'
 
 vi.mock('@/api/learning', () => ({
   listLearningPaths: vi.fn(),
-  getProgress: vi.fn(),
-  listProjects: vi.fn(),
   getLearningPath: vi.fn()
 }))
 
-function page(tasks = false) {
+function page() {
   return render(
     <MemoryRouter>
-      <AntdApp><LearningCenterPage tasks={tasks} /></AntdApp>
+      <AntdApp><LearningCenterPage /></AntdApp>
     </MemoryRouter>
   )
 }
@@ -25,8 +23,6 @@ describe('learning center request state', () => {
 
   it('shows a retryable error instead of an empty path list when loading fails', async () => {
     vi.mocked(api.listLearningPaths).mockRejectedValue(new Error('learning service down'))
-    vi.mocked(api.getProgress).mockRejectedValue(new Error('learning service down'))
-    vi.mocked(api.listProjects).mockRejectedValue(new Error('learning service down'))
     page()
 
     expect(await screen.findByRole('alert')).toHaveTextContent('学习数据加载失败')
@@ -39,10 +35,6 @@ describe('learning center request state', () => {
       targetRole: '数据分析师', level: 'L1-L2', version: 1, estimatedHours: 36,
       labCount: 6, completedLabs: 1, progressPercent: 17
     }])
-    vi.mocked(api.getProgress).mockResolvedValue({
-      completed: 1, total: 6, percent: 17, averageScore: 90, skills: [], credentials: []
-    })
-    vi.mocked(api.listProjects).mockResolvedValue([])
     vi.mocked(api.getLearningPath).mockResolvedValue({
       code: 'da-basic', title: '数据分析师入门', description: '从指标口径到趋势分析',
       targetRole: '数据分析师', level: 'L1-L2', estimatedHours: 36, modules: [], skills: []
@@ -59,8 +51,6 @@ describe('learning center request state', () => {
       { code: 'de-basic', title: '数据开发工程师入门', level: 'L1-L2', version: 1, estimatedHours: 52,
         labCount: 14, completedLabs: 0, progressPercent: 0 }
     ])
-    vi.mocked(api.getProgress).mockResolvedValue({ completed: 0, total: 20, percent: 0, averageScore: 0, skills: [], credentials: [] })
-    vi.mocked(api.listProjects).mockResolvedValue([])
     vi.mocked(api.getLearningPath).mockImplementation(async (code: string) => ({
       code, title: code === 'da-basic' ? '数据分析师入门' : '数据开发工程师入门',
       description: '', level: 'L1-L2', estimatedHours: 36, modules: [], skills: []
@@ -68,7 +58,7 @@ describe('learning center request state', () => {
     page()
 
     await screen.findByText('数据分析师入门')
-    fireEvent.click(screen.getByText('数据开发工程师入门 · L1-L2'))
+    fireEvent.click(screen.getByText('数据开发'))
     await waitFor(() => expect(api.getLearningPath).toHaveBeenCalledWith('de-basic'))
   })
   it('remembers the last selected path across visits', async () => {
@@ -79,8 +69,6 @@ describe('learning center request state', () => {
       { code: 'de-basic', title: '数据开发工程师入门', level: 'L1-L2', version: 1, estimatedHours: 52,
         labCount: 15, completedLabs: 0, progressPercent: 0 }
     ])
-    vi.mocked(api.getProgress).mockResolvedValue({ completed: 0, total: 23, percent: 0, averageScore: 0, skills: [], credentials: [] })
-    vi.mocked(api.listProjects).mockResolvedValue([])
     vi.mocked(api.getLearningPath).mockImplementation(async (code: string) => ({
       code, title: code === 'da-basic' ? '数据分析师入门' : '数据开发工程师入门',
       description: '', level: 'L1-L2', estimatedHours: 36, modules: [], skills: []
@@ -90,16 +78,14 @@ describe('learning center request state', () => {
     await screen.findByText('数据开发工程师入门')
     await waitFor(() => expect(api.getLearningPath).toHaveBeenCalledWith('de-basic'))
 
-    fireEvent.click(screen.getByText('数据分析师入门 · L1-L2'))
+    fireEvent.click(screen.getByText('数据分析'))
     await waitFor(() => expect(localStorage.getItem('aetheris.learning.activePath')).toBe('da-basic'))
   })
-  it('filters labs by progress state', async () => {
+  it('shows exercises directly on the selected path and filters by progress', async () => {
     vi.mocked(api.listLearningPaths).mockResolvedValue([
       { code: 'de-basic', title: '数据开发工程师入门', level: 'L1-L2', version: 1, estimatedHours: 52,
         labCount: 2, completedLabs: 1, progressPercent: 50 }
     ])
-    vi.mocked(api.getProgress).mockResolvedValue({ completed: 1, total: 2, percent: 50, averageScore: 100, skills: [], credentials: [] })
-    vi.mocked(api.listProjects).mockResolvedValue([])
     vi.mocked(api.getLearningPath).mockResolvedValue({
       code: 'de-basic', title: '数据开发工程师入门', description: '', level: 'L1-L2', estimatedHours: 52, skills: [],
       modules: [{
@@ -109,7 +95,7 @@ describe('learning center request state', () => {
         ]
       }]
     })
-    page(true)
+    page()
 
     expect(await screen.findByText('任务甲（已通过）')).toBeInTheDocument()
     expect(screen.getByText('任务乙（未开始）')).toBeInTheDocument()

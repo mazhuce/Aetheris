@@ -46,7 +46,7 @@ describe('NavigationProvider', () => {
     renderProbe('/learning/overview')
     expect(screen.getByTestId('modules').textContent).not.toContain('工作台')
     expect(screen.getByTestId('modules').textContent).toContain('学习中心')
-    expect(screen.getByTestId('modules').textContent).toContain('项目实训')
+    expect(screen.getByTestId('modules').textContent).toContain('实战项目')
   })
 
   it('切换一级菜单后导航立即重算', () => {
@@ -70,6 +70,14 @@ describe('NavigationProvider', () => {
     })
 
     expect(screen.getByTestId('development').textContent).toContain('指标资产')
+  })
+
+  it('学员可使用独立实训入口，真实数据开发菜单仍按授权显示', async () => {
+    identity.role = 'viewer'
+    renderProbe('/development/training/gmv')
+    await waitFor(() => expect(screen.getByTestId('modules')).toHaveTextContent('数据工作区 · 实训'))
+    expect(screen.getByTestId('gate')).toHaveTextContent('open')
+    expect(screen.getByTestId('development')).not.toHaveTextContent('SQL 查询')
   })
 
   it('直接打开专业页面时等待权限检查，并阻止无授权用户', async () => {

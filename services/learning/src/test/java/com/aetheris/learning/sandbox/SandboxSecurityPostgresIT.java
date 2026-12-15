@@ -6,9 +6,12 @@ import com.aetheris.learning.grading.SqlSandboxExecutor;
 import com.aetheris.learning.repository.CourseProgressRepository;
 import com.aetheris.learning.repository.LearningRepository;
 import com.aetheris.learning.security.CurrentUser;
+import com.aetheris.learning.service.GmvWorkspaceService;
+import com.aetheris.learning.service.GmvWorkspaceService.Command;
 import com.aetheris.learning.service.ProgressService;
 import com.aetheris.learning.service.SubmissionService;
 import com.aetheris.learning.web.CourseProgressController;
+import com.aetheris.learning.web.CourseExampleController;
 import com.aetheris.learning.web.GlobalExceptionHandler;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
@@ -26,9 +29,11 @@ import java.sql.Connection;
 import java.sql.SQLException;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -73,6 +78,76 @@ class SandboxSecurityPostgresIT {
         executor = new SqlSandboxExecutor(source, settings);
         submissions = new SubmissionService(repository, sandboxes, new GradingEngine(executor, settings),
                 new ProgressService(repository), settings, manager);
+    }
+
+    @Test
+    void gmvUnstartedLearnerHasNoWorkspaceHistory() {
+        assertThat(repository.listProjects(73120L)).isNotEmpty().allMatch(project -> project.workspaceStep() == null);
+    }
+
+    private String workspaceStep(long uid) {
+        return repository.listProjects(uid).stream().filter(p -> "proj-gmv".equals(p.code()))
+                .findFirst().orElseThrow().workspaceStep();
+    }
+
+    @Test
+    void gmvProjectPublishesOnlyValidatedOutputsAndReplaysLateCorrection() {
+        var work = new GmvWorkspaceService(jdbc, executor);
+        long uid = 73119L;
+        String clean = """
+                WITH latest AS (
+                  SELECT *, row_number() OVER (PARTITION BY order_id ORDER BY updated_at DESC) AS rn FROM gmv_raw
+                )
+                SELECT dt, order_id, shop_id, quantity * unit_price AS amount
+                  FROM latest WHERE rn=1 AND NOT is_deleted AND quantity>0
+                """;
+        String store = "SELECT dt,shop_id,count(*) AS order_count,sum(amount) AS gmv FROM gmv_clean GROUP BY dt,shop_id";
+        String daily = "SELECT dt,sum(order_count) AS order_count,sum(gmv) AS gmv FROM gmv_store GROUP BY dt";
+        assertThat(work.load(uid).raw().rows()).hasSize(6);
+        assertThat(work.apply(uid, new Command("preview", "clean", clean, 0L)).run().passed()).isTrue();
+        assertThat(work.load(uid).stages()).isEmpty();
+        assertThatThrownBy(() -> work.apply(uid, new Command("save", "store", store, 0L)))
+                .isInstanceOf(IllegalStateException.class);
+        for (String invalid : new String[]{"SELECT * FROM teach.orders_raw", "DELETE FROM gmv_raw",
+                "SELECT DISTINCT dt,order_id,shop_id,quantity*unit_price AS amount FROM gmv_raw WHERE NOT is_deleted AND quantity>0",
+                clean.replace("AS amount", "AS wrong_name")}) {
+            var failure = work.apply(uid, new Command("save", "clean", invalid, 0L));
+            assertThat(failure.run().passed()).isFalse();
+            assertThat(failure.revision()).isZero();
+        }
+        assertThat(work.apply(uid, new Command("save", "clean", clean, 0L)).stages().get("clean").result().rows()).hasSize(3);
+        assertThat(workspaceStep(uid)).isEqualTo("store");
+        assertThatThrownBy(() -> work.apply(uid, new Command("save", "clean", clean, 0L)))
+                .isInstanceOf(IllegalStateException.class);
+        work.apply(uid, new Command("save", "store", store, 1L));
+        assertThat(workspaceStep(uid)).isEqualTo("daily");
+        work.apply(uid, new Command("save", "daily", daily, 2L));
+        assertThat(workspaceStep(uid)).isEqualTo("publish");
+        var first = work.apply(uid, new Command("publish", null, null, 3L));
+        assertThat(workspaceStep(uid)).isEqualTo("late");
+        assertThat(first.published().result().rows().getFirst()).containsExactly("2026-08-01", "3", "534.4");
+        assertThat(work.load(uid + 1).stages()).isEmpty();
+        var changed = work.apply(uid, new Command("late", null, null, 4L));
+        assertThat(changed.raw().rows()).hasSize(7);
+        assertThat(workspaceStep(uid)).isEqualTo("clean");
+        assertThat(changed.firstIssue().orders()).isEqualTo(first.stages().get("clean").result());
+        assertThat(changed.published().stale()).isTrue();
+        assertThat(changed.stages().values()).allMatch(GmvWorkspaceService.Artifact::stale);
+        assertThatThrownBy(() -> work.apply(uid, new Command("publish", null, null, 5L)))
+                .isInstanceOf(IllegalStateException.class);
+        work.apply(uid, new Command("save", "clean", clean, 5L));
+        work.apply(uid, new Command("save", "store", store, 6L));
+        work.apply(uid, new Command("save", "daily", daily, 7L));
+        var corrected = work.apply(uid, new Command("publish", null, null, 8L));
+        assertThat(corrected.published().result().rows().getFirst()).containsExactly("2026-08-01", "3", "335.4");
+        assertThat(workspaceStep(uid)).isEqualTo("done");
+        assertThat(work.load(uid).firstIssue().daily()).isEqualTo(first.published().result());
+        assertThat(work.load(uid + 1).firstIssue()).isNull();
+        assertThat(workspaceStep(uid + 1)).isNull();
+        var replay = work.apply(uid, new Command("replay", null, null, 9L));
+        assertThat(replay.late()).isFalse();
+        assertThat(replay.firstIssue()).isNull();
+        assertThat(jdbc.queryForObject("SELECT to_regnamespace('sb_u73119') IS NULL", Boolean.class)).isTrue();
     }
 
     @Test
@@ -293,6 +368,30 @@ class SandboxSecurityPostgresIT {
         assertThat(wrong.passed()).isFalse();
         assertThat(wrong.result().sampleRows().getLast())
                 .containsExactly("14", "PAY-104", "DUPLICATE_AFTER_RESTART");
+    }
+
+    @Test
+    void courseExamplesRunOnInlineRowsOnlyAndDoNotRequireAStudentSandbox() throws Exception {
+        var web = MockMvcBuilders.standaloneSetup(new CourseExampleController(executor))
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        var learner = new CurrentUser(7_991L, "learner", null);
+        String endpoint = "/api/learning/course-examples/preview";
+        web.perform(post(endpoint).requestAttr(CurrentUser.ATTRIBUTE, learner)
+                        .contentType(APPLICATION_JSON)
+                        .content("{\"sql\":\"WITH tickets(id, amt) AS (VALUES (1,10),(2,35)) SELECT sum(amt) AS total FROM tickets\"}"))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.columns[0]").value("total"))
+                .andExpect(jsonPath("$.rows[0][0]").value("45"))
+                .andExpect(jsonPath("$.truncated").value(false));
+        for (String sql : new String[]{"SELECT count(*) FROM teach.online_shoppers",
+                "SELECT 10; SELECT 20", "DELETE FROM tickets", "SELECT missing FROM tickets"}) {
+            web.perform(post(endpoint).requestAttr(CurrentUser.ATTRIBUTE, learner)
+                            .contentType(APPLICATION_JSON).content("{\"sql\":\"" + sql + "\"}"))
+                    .andExpect(status().isBadRequest());
+        }
+        assertThat(executor.previewExample("WITH n(x) AS (VALUES (1),(2),(3),(4)) " +
+                "SELECT a.x FROM n a CROSS JOIN n b CROSS JOIN n c").truncated()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT to_regnamespace('sb_u7991') IS NULL", Boolean.class)).isTrue();
     }
 
     @Test

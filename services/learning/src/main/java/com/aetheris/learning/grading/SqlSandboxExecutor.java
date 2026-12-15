@@ -46,6 +46,39 @@ public class SqlSandboxExecutor {
         return inSandbox(schema, null, statementTimeoutMs, connection -> read(connection, schema, sql));
     }
 
+    /** 教材示例只允许查询学员写在语句里的样本，不创建沙箱，不向角色授权任何表。 */
+    public QueryResult previewExample(String sql) {
+        validateSql(sql, null);
+        int timeout = Math.clamp(properties.getGrading().getStatementTimeoutMs(), 1, 2000);
+        try (Connection connection = dataSource.getConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                try (Statement setup = connection.createStatement()) {
+                    setup.execute("SET TRANSACTION READ ONLY");
+                    setup.execute("SET LOCAL statement_timeout = " + timeout);
+                    setup.execute("SET LOCAL lock_timeout = '500ms'");
+                    setup.execute("SET LOCAL work_mem = '2MB'");
+                    setup.execute("SET LOCAL standard_conforming_strings = on");
+                    setup.execute("SET LOCAL search_path TO pg_catalog, pg_temp");
+                    setup.execute("SET LOCAL ROLE " + SANDBOX_ROLE);
+                }
+                long started = System.nanoTime();
+                var plan = explainPlan(connection, sql);
+                if (!plan.findParents("Relation Name").isEmpty() || !plan.findParents("Function Name").isEmpty()) {
+                    throw new SqlExecutionException("教材试跑仅支持用 VALUES 自带样本的查询。", "42501");
+                }
+                return readRows(connection, sql, 50, 16, started);
+            } finally {
+                rollbackOrDiscard(connection);
+            }
+        } catch (SQLException failure) {
+            if ("42P01".equals(failure.getSQLState()) || "42501".equals(failure.getSQLState())) {
+                throw new SqlExecutionException("教材试跑只读取本段示例，请保留开头的 WITH 和 VALUES。", "42501");
+            }
+            throw translate(failure);
+        }
+    }
+
     /** Query the final exercise state before rolling back both the write and the temporary grants. */
     public QueryResult executeWriteExercise(String schema, String sql, String stateQuery,
                                             int statementTimeoutMs, String targetTable) {
@@ -74,11 +107,47 @@ public class SqlSandboxExecutor {
     }
 
     @FunctionalInterface
-    private interface SandboxWork {
-        QueryResult run(Connection connection) throws SQLException;
+    private interface SandboxWork<T> {
+        T run(Connection connection) throws SQLException;
     }
 
-    private QueryResult inSandbox(String schema, String target, int requestedTimeout, SandboxWork work) {
+    public record StageCheck(QueryResult result, boolean passed, String message) {}
+
+    /** 只把服务端保存的上一步结果装入本次事务。明细、汇总和日报的输入互不混用。 */
+    public StageCheck checkGmvStage(String schema, GmvStage stage, List<List<String>> input, String sql) {
+        validateSql(sql, null);
+        StageCheck sample = checkSnapshot(schema, stage, input, sql);
+        if (!sample.passed()) return sample;
+        try {
+            if (checkSnapshot(schema, stage, stage.probe, sql).passed()) return sample;
+        } catch (SqlExecutionException ignored) {
+            // 另一组输入下的内部查询结果不回传给学员。
+        }
+        return new StageCheck(sample.result(), false, "当前数据算对了，换一批订单后结果不符。" + stage.hint);
+    }
+
+    private StageCheck checkSnapshot(String schema, GmvStage stage, List<List<String>> input, String sql) {
+        return inSandbox(schema, null, properties.getGrading().getStatementTimeoutMs(), stage, input, connection -> {
+            QueryResult actual = read(connection, schema, sql, stage.table);
+            QueryResult expected = read(connection, schema, stage.reference, stage.table);
+            if (!expected.columns().equals(actual.columns())) {
+                return new StageCheck(actual, false, "请按这个顺序输出列名 " + String.join(", ", expected.columns()));
+            }
+            if (actual.truncated() || !expected.checksum().equals(actual.checksum())) {
+                String size = expected.rowCount() == actual.rowCount() ? "请检查每一行的数值。"
+                        : "应有 " + expected.rowCount() + " 行，当前返回 " + actual.rowCount() + " 行。";
+                return new StageCheck(actual, false, size + stage.hint);
+            }
+            return new StageCheck(actual, true, "列名、行数和金额核对通过。");
+        });
+    }
+
+    private <T> T inSandbox(String schema, String target, int requestedTimeout, SandboxWork<T> work) {
+        return inSandbox(schema, target, requestedTimeout, null, List.of(), work);
+    }
+
+    private <T> T inSandbox(String schema, String target, int requestedTimeout, GmvStage stage,
+                            List<List<String>> input, SandboxWork<T> work) {
         if (schema == null || !SAFE_SCHEMA.matcher(schema).matches()) {
             throw new SqlExecutionException("沙箱标识非法", "22023");
         }
@@ -94,12 +163,18 @@ public class SqlSandboxExecutor {
                     setup.execute("SET LOCAL work_mem = '8MB'");
                     setup.execute("SET LOCAL standard_conforming_strings = on");
                     SandboxDatabaseLock.acquire(connection, schema);
+                    if (stage != null) stage.prepare(connection, schema, input);
                     setup.execute("GRANT USAGE ON SCHEMA " + schema + " TO " + SANDBOX_ROLE);
-                    setup.execute("GRANT SELECT ON ALL TABLES IN SCHEMA " + schema + " TO " + SANDBOX_ROLE);
+                    if (stage == null) {
+                        setup.execute("GRANT SELECT ON ALL TABLES IN SCHEMA " + schema + " TO " + SANDBOX_ROLE);
+                    } else {
+                        setup.execute("GRANT SELECT ON " + schema + "." + stage.table + " TO " + SANDBOX_ROLE);
+                    }
                     if (target != null) {
                         setup.execute("GRANT INSERT, UPDATE, DELETE ON " + schema + "." + target + " TO " + SANDBOX_ROLE);
                     }
-                    setup.execute("SET LOCAL search_path TO pg_catalog, " + schema + ", teach, pg_temp");
+                    setup.execute("SET LOCAL search_path TO pg_catalog, " + schema
+                            + (stage == null ? ", teach, pg_temp" : ", pg_temp"));
                     setup.execute("SET LOCAL ROLE " + SANDBOX_ROLE);
                 }
                 return work.run(connection);
@@ -112,21 +187,37 @@ public class SqlSandboxExecutor {
     }
 
     private QueryResult read(Connection connection, String schema, String sql) throws SQLException {
+        return read(connection, schema, sql, null);
+    }
+
+    private QueryResult read(Connection connection, String schema, String sql, String requiredTable) throws SQLException {
         long started = System.nanoTime();
-        ensureReadNode(explainPlan(connection, sql), schema);
+        var plan = explainPlan(connection, sql);
+        ensureReadNode(plan, schema);
+        if (requiredTable != null) {
+            var relations = plan.findParents("Relation Name");
+            if (relations.isEmpty() || relations.stream().anyMatch(node ->
+                    !schema.equals(node.path("Schema").asText()) || !requiredTable.equals(node.path("Relation Name").asText()))) {
+                throw new SqlExecutionException("这一步请只读取 " + requiredTable + " 表。", "42501");
+            }
+        }
+        return readRows(connection, sql, requiredTable == null ? MAX_ROWS : 50, MAX_COLUMNS, started);
+    }
+
+    private QueryResult readRows(Connection connection, String sql, int limit, int maxColumns, long started) throws SQLException {
         List<String> columns = new ArrayList<>();
         List<List<String>> rows = new ArrayList<>();
         boolean truncated = false;
         try (var statement = connection.prepareStatement(sql)) {
-            statement.setMaxRows(MAX_ROWS + 1);
+            statement.setMaxRows(limit + 1);
             statement.setFetchSize(100);
             try (ResultSet results = statement.executeQuery()) {
                 ResultSetMetaData metadata = results.getMetaData();
                 int count = metadata.getColumnCount();
-                if (count > MAX_COLUMNS) throw new SqlExecutionException("查询输出列数超过 " + MAX_COLUMNS, "54000");
+                if (count > maxColumns) throw new SqlExecutionException("查询输出列数超过 " + maxColumns, "54000");
                 for (int i = 1; i <= count; i++) columns.add(metadata.getColumnLabel(i));
                 while (results.next()) {
-                    if (rows.size() >= MAX_ROWS) {
+                    if (rows.size() >= limit) {
                         truncated = true;
                         break;
                     }

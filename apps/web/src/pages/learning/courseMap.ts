@@ -1,3 +1,12 @@
+import { tableLessons, joinLessons } from './course-series/basics'
+import { patternsLessons } from './course-series/patterns'
+import { databaseLessons } from './course-series/database'
+import { codeLessons } from './course-series/code'
+import { clusterLessons } from './course-series/cluster'
+import { warehouseLessons } from './course-series/warehouse'
+import { streamLessons } from './course-series/stream'
+import { coreReview } from './course-series/coreReview'
+
 export interface CourseExercise {
   path: string
   code: string
@@ -6,10 +15,24 @@ export interface CourseExercise {
 
 export const courseUnits = [
   { id: 'foundations', title: 'SQL 与数据基础' },
+  { id: 'patterns', title: 'SQL 业务题拆解' },
+  { id: 'databases', title: 'MySQL 与数据库原理' },
+  { id: 'code', title: 'Linux、Java 与开发基础' },
   { id: 'engineering', title: '数据建模与开发' },
+  { id: 'warehouse', title: '数仓实战与工程交付' },
+  { id: 'cluster', title: 'Hadoop 与 Hive 离线数仓' },
+  { id: 'spark', title: 'Spark 批处理与调优' },
+  { id: 'stream', title: 'Kafka 与 Flink 实时开发' },
   { id: 'application', title: '数据分析与治理' },
   { id: 'capstone', title: '项目实战与面试' }
 ] as const
+
+export interface CourseCheck {
+  question: string
+  choices: string[]
+  answer: number
+  explanation: string
+}
 
 export interface CourseLesson {
   id: string
@@ -20,13 +43,14 @@ export interface CourseLesson {
   prerequisites?: string[]
   practice: CourseExercise[]
   project?: { code: string; title: string }
-  check: { question: string; choices: string[]; answer: number; explanation: string }
+  check: CourseCheck
+  checks?: CourseCheck[]
   interview: { question: string; answer: string }[]
 }
 
 export const coursePath = '/learning/course'
 
-export const courseLessons: CourseLesson[] = [
+const curriculum: CourseLesson[] = [
   {
     id: 'sql',
     unit: 'foundations',
@@ -51,13 +75,14 @@ export const courseLessons: CourseLesson[] = [
       { question: '要查最新 10 笔订单，为什么要写 ORDER BY？', answer: '按下单时间从新到旧排，再取前 10 条。时间相同的订单可以再按订单号排序，每次查询就能选出同一组。' }
     ]
   },
+  ...tableLessons,
   {
     id: 'grain',
     unit: 'foundations',
     title: '数据粒度与多表关联',
     objective: '把订单、支付和退款放在正确的粒度上关联，识别金额被重复累加的原因。',
     concepts: ['数据粒度', '业务键', 'JOIN', 'LEFT JOIN', '去重计数', '关联放大'],
-    prerequisites: ['sql'],
+    prerequisites: ['sql-group'],
     practice: [
       { path: 'de-basic', code: 'de-l1-04', title: '查订单状态的中文名称' },
       { path: 'de-basic', code: 'de-l1-06', title: '数订单行、订单号和买家' },
@@ -75,6 +100,7 @@ export const courseLessons: CourseLesson[] = [
       { question: '想保留没支付过的订单，支付状态条件该写在 ON 还是 WHERE？', answer: '把右表的成功状态条件写在 LEFT JOIN 的 ON 中。未匹配成功支付的订单还会保留，右表字段为 NULL。' }
     ]
   },
+  ...joinLessons,
   {
     id: 'windows',
     unit: 'foundations',
@@ -98,6 +124,9 @@ export const courseLessons: CourseLesson[] = [
       { question: '查 6 月 1 日的订单，时间过滤条件怎么写？', answer: '先确认业务时区，再筛大于等于 6 月 1 日零点且小于 6 月 2 日零点。相邻日期可以共用同一个边界。' }
     ]
   },
+  ...patternsLessons,
+  ...databaseLessons,
+  ...codeLessons,
   {
     id: 'model',
     unit: 'engineering',
@@ -224,6 +253,9 @@ export const courseLessons: CourseLesson[] = [
       { question: '今天要复算上周报表，怎么用湖仓快照？', answer: '找到上周使用的快照版本，用当时的指标算法和日期范围重跑。对比新旧快照也能看到后来补了哪些数据。' }
     ]
   },
+  ...warehouseLessons,
+  ...clusterLessons,
+  ...streamLessons,
   {
     id: 'metrics',
     unit: 'application',
@@ -402,3 +434,8 @@ export const courseLessons: CourseLesson[] = [
     ]
   }
 ]
+
+export const courseLessons: CourseLesson[] = curriculum.map((lesson) => {
+  const extra = coreReview[lesson.id]
+  return extra ? { ...lesson, checks: extra.checks, interview: [...lesson.interview, extra.interview] } : lesson
+})

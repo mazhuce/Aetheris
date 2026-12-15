@@ -71,12 +71,12 @@ public class CatalogService {
     /** 路径下的端到端项目；进度按项目内任务的实际通过情况计算。 */
     public List<LearningModels.ProjectView> projects(long uid) {
         List<LearningModels.ProjectView> result = new ArrayList<>();
-        for (LearningModels.ProjectView project : repository.listProjects()) {
+        for (LearningModels.ProjectView project : repository.listProjects(uid)) {
             Map<String, LearningRepository.AttemptRow> attempts =
                     repository.bestAttemptsByProject(uid, project.code());
             int passed = (int) attempts.values().stream().filter(LearningRepository.AttemptRow::passed).count();
             result.add(new LearningModels.ProjectView(project.code(), project.title(), project.summary(),
-                    project.level(), project.scenario(), project.deliverables(), project.labCount(), passed));
+                    project.level(), project.scenario(), project.deliverables(), project.labCount(), passed, project.workspaceStep()));
         }
         return result;
     }

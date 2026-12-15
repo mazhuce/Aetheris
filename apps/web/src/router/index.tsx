@@ -4,7 +4,7 @@ import BasicLayout from '@/layouts/BasicLayout'
 import RequireAuth from '@/components/RequireAuth'
 import RequireRole from '@/components/RequireRole'
 import { ErrorState } from '@/components/FeedbackState'
-import { firstAvailablePath, navModules } from '@/constants/navigation'
+import { firstAvailablePath, gmvWorkspacePath, navModules } from '@/constants/navigation'
 import { usePreferences } from '@/contexts/PreferencesContext'
 import { useNavigation } from '@/contexts/NavigationContext'
 import RouteErrorBoundary from './RouteErrorBoundary'
@@ -46,6 +46,7 @@ const QueryAuditPage = lazy(() => import('@/pages/analytics/query-audit'))
 const OperationsOverviewPage = lazy(() => import('@/pages/workbench/operations'))
 const TableBrowserPage = lazy(() => import('@/pages/assets/tables'))
 const DataSyncPage = lazy(() => import('@/pages/integration/sync'))
+const GmvWorkspacePage = lazy(() => import('@/pages/development/sql/GmvWorkspacePage'))
 const SqlDevelopmentPage = lazy(() => import('@/pages/development/sql'))
 const SparkDevelopmentPage = lazy(() => import('@/pages/development/spark'))
 const FlinkDevelopmentPage = lazy(() => import('@/pages/development/flink'))
@@ -75,6 +76,7 @@ const SubscriptionPage = lazy(() => import('@/pages/services/subscriptions'))
 const ServiceAuthorizationPage = lazy(() => import('@/pages/services/authorization'))
 const LearningCenterPage = lazy(() => import('@/pages/learning'))
 const LearningCoursePage = lazy(() => import('@/pages/learning/course'))
+const CoursePracticePage = lazy(() => import('@/pages/learning/CoursePractice'))
 const LearningHomePage = lazy(() => import('@/pages/learning/home'))
 const LearningProjectsPage = lazy(() => import('@/pages/learning/projects'))
 const LearningInterviewPage = lazy(() => import('@/pages/learning/interview'))
@@ -142,8 +144,9 @@ export const router = createBrowserRouter([
       // 学习中心
       { path: 'learning/overview', element: <LearningHomePage /> },
       { path: 'learning', element: <LearningCenterPage /> },
+      { path: 'learning/course/practice', element: <CoursePracticePage /> },
       { path: 'learning/course/:lessonId?', element: <LearningCoursePage /> },
-      { path: 'learning/tasks', element: <LearningCenterPage tasks /> },
+      { path: 'learning/tasks', element: <Navigate to="/learning" replace /> },
       { path: 'learning/projects', element: <LearningProjectsPage /> },
       { path: 'learning/interview', element: <LearningInterviewPage /> },
       { path: 'learning/knowledge', element: <LearningKnowledgePage /> },
@@ -206,6 +209,7 @@ export const router = createBrowserRouter([
       { path: 'operations/query-audit', element: <QueryAuditPage /> },
       { path: 'assets/tables', element: <TableBrowserPage /> },
       { path: 'integration/sync', element: <DataSyncPage /> },
+      { path: gmvWorkspacePath.slice(1), element: <GmvWorkspacePage /> },
       { path: 'development/sql', element: <SqlDevelopmentPage /> },
       { path: 'development/spark', element: <SparkDevelopmentPage /> },
       { path: 'development/flink', element: <FlinkDevelopmentPage /> },

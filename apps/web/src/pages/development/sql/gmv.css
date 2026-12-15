@@ -1,0 +1,190 @@
+.gmv-workspace,
+.gmv-development,
+.gmv-checks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--page-section-gap);
+}
+
+.gmv-workspace {
+  font-size: var(--font-body);
+  line-height: var(--leading-normal);
+}
+
+.gmv-workspace .data-surface {
+  height: auto;
+  min-width: 0;
+}
+
+.gmv-development {
+  grid-template-columns: minmax(270px, 0.8fr) minmax(0, 1.8fr);
+}
+
+.gmv-workspace p {
+  margin: 0 0 var(--space-3);
+}
+
+.gmv-workspace code {
+  display: block;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.gmv-muted,
+.gmv-steps small {
+  font-size: var(--font-table);
+  color: var(--text-secondary);
+}
+
+.gmv-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.gmv-steps button {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  font: inherit;
+  color: var(--text-secondary);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+}
+
+.gmv-steps button[aria-current] {
+  color: var(--text-primary);
+  border-color: var(--accent);
+  background: var(--accent-subtle);
+}
+
+.gmv-steps button:hover:enabled {
+  background: var(--bg-hover);
+}
+
+.gmv-steps button:disabled {
+  cursor: default;
+  opacity: .7;
+}
+
+.gmv-steps .anticon {
+  color: var(--success);
+}
+
+.gmv-steps small {
+  margin-left: auto;
+}
+
+.gmv-hint {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.gmv-hint summary {
+  cursor: pointer;
+  font-weight: var(--weight-medium);
+}
+
+.gmv-hint[open] summary {
+  margin-bottom: var(--space-3);
+}
+
+.gmv-result-bar,
+.gmv-entry {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.gmv-result-bar [role="alert"] {
+  color: var(--warning);
+}
+
+.gmv-checks {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  color: var(--text-secondary);
+  margin-bottom: var(--space-5);
+}
+
+.gmv-checks strong {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--text-primary);
+  font-size: var(--font-lead);
+  font-variant-numeric: tabular-nums;
+}
+
+.gmv-review .ant-radio-group {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.gmv-review [role="status"]:not(:empty) {
+  margin-top: var(--space-4);
+  border-top: 1px solid var(--border-subtle);
+  padding-top: var(--space-4);
+}
+
+.gmv-review ul {
+  margin: var(--space-2) 0;
+  padding: 0;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  list-style: none;
+}
+
+.gmv-impact {
+  padding: var(--space-3) var(--space-4);
+  border-left: 2px solid var(--accent);
+  background: var(--accent-subtle);
+  margin-bottom: var(--space-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.gmv-impact p {
+  margin: var(--space-1) 0 0;
+}
+
+.gmv-entry p {
+  color: var(--text-secondary);
+  margin: var(--space-2) 0 0;
+}
+
+.gmv-entry > div:first-child {
+  flex: 1 1 400px;
+}
+
+.gmv-workspace table {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 920px) {
+  .gmv-development, .gmv-checks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gmv-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .gmv-steps button {
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-2);
+  }
+
+  .gmv-workspace .page-toolbar,
+  .gmv-workspace .page-toolbar-actions {
+    flex-wrap: wrap;
+  }
+
+  .gmv-workspace .sql-editor-area {
+    padding: var(--space-3) 0;
+  }
+}
