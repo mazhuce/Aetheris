@@ -30,4 +30,15 @@ describe('个人 SQL 草稿', () => {
     expect(result.current.local).toBe(false)
     expect(result.current.drafts.daily).toBe('SELECT * FROM gmv_store')
   })
+
+  it('同一账号切换或重练进阶场景时保留基础日报草稿', () => {
+    const basic = renderHook(() => useGmvDrafts(9))
+    act(() => basic.result.current.updateDrafts('clean', 'SELECT order_id FROM gmv_raw'))
+    const multi = renderHook(() => useGmvDrafts(9, 'multi-day'))
+    expect(multi.result.current.drafts).toEqual({})
+    act(() => multi.result.current.updateDrafts('clean', 'SELECT event_id FROM gmv_raw'))
+    expect(renderHook(() => useGmvDrafts(9, 'multi-day')).result.current.drafts.clean).toContain('event_id')
+    act(() => multi.result.current.updateDrafts())
+    expect(renderHook(() => useGmvDrafts(9)).result.current.drafts.clean).toContain('order_id')
+  })
 })

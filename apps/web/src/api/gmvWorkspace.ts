@@ -1,6 +1,7 @@
 import http from './http'
 
 export type GmvStage = 'clean' | 'store' | 'daily'
+export type GmvScenario = 'basic' | 'multi-day'
 export interface GmvTable {
   columns: string[]
   rows: (string | null)[][]
@@ -36,9 +37,10 @@ export type GmvCommand = { revision: number } & (
 )
 
 // 身份由服务端会话决定，学员不能在浏览器里指定连接或 schema。
-const path = '/api/learning/projects/proj-gmv/workspace'
-export const readGmvWorkspace = (signal?: AbortSignal) =>
-  http.get<GmvWorkspace>(path, { signal }).then(({ data }) => data)
+const path = (scenario: GmvScenario) =>
+  '/api/learning/projects/proj-gmv/workspace' + (scenario === 'multi-day' ? '/multi-day' : '')
+export const readGmvWorkspace = (signal?: AbortSignal, scenario: GmvScenario = 'basic') =>
+  http.get<GmvWorkspace>(path(scenario), { signal }).then(({ data }) => data)
 
-export const runGmvCommand = (command: GmvCommand) =>
-  http.post<GmvWorkspace>(path, command, { timeout: 70000 }).then(({ data }) => data)
+export const runGmvCommand = (command: GmvCommand, scenario: GmvScenario = 'basic') =>
+  http.post<GmvWorkspace>(path(scenario), command, { timeout: 70000 }).then(({ data }) => data)

@@ -107,6 +107,18 @@
   color: var(--warning);
 }
 
+.gmv-day + .gmv-day {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.gmv-day-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-4);
+}
+
 .gmv-checks {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   color: var(--text-secondary);

@@ -112,6 +112,10 @@ function ProjectPage({ code, userId }: { code: string; userId?: number }) {
                 : gmv.state?.revision ? '继续在工作区开发' : '进入数据工作区'}
             </Button>
           </div>
+          <div className="gmv-hint">
+            <Link to={gmvWorkspacePath + '?scenario=multi-day' + (fromLesson ? '&lesson=warehouse' : '')}>进阶选练 · 多日成交日报</Link>
+            <span className="gmv-muted">　处理同一时刻的多个版本和缺失门店，逐日核对更正影响。进度独立保存。</span>
+          </div>
         </DataSurface>
       )}
       <Row gutter={[16, 16]} align="top">

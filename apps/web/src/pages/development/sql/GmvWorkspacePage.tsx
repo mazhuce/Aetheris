@@ -6,11 +6,14 @@ import { useAuthSession } from '@/hooks/useAuthSession'
 import { ErrorState, LoadingState } from '@/components/FeedbackState'
 import DataSurface from '@/components/DataSurface'
 import PageHeader from '@/components/PageHeader'
-import type { GmvStage, GmvWorkspace } from '@/api/gmvWorkspace'
+import type { GmvScenario, GmvStage, GmvWorkspace } from '@/api/gmvWorkspace'
+import { gmvWorkspacePath } from '@/constants/navigation'
 import { formatDateTime } from '@/utils/format'
 import OrderReview from './OrderReview'
 import { QueryTable, SqlEditor } from './QueryPanel'
-import { correctionLines, deliveryLine, nextStep, projectPath, reportNumbers, stageCopy, stageInput, stages } from './gmvFlow'
+import { correctionLines, deliveryLine, multiDayCopy, nextStep, projectPath, stageCopy, stageInput, stages } from './gmvFlow'
+import { businessDates, dailyChecks } from './gmvDailyChecks'
+import { yuan } from './firstBatchReview'
 import { useGmvDrafts } from './useGmvDrafts'
 import { useGmvWorkspace } from './useGmvWorkspace'
 import './gmv.css'
@@ -19,15 +22,23 @@ type Step = GmvStage | 'publish'
 
 export default function GmvWorkspacePage() {
   const session = useAuthSession()
-  return <Workspace key={session.generation} userId={session.user?.id} />
+  const [params] = useSearchParams()
+  const scenario = params.get('scenario') === 'multi-day' ? 'multi-day' : 'basic'
+  return <Workspace key={session.generation + ':' + scenario} userId={session.user?.id} scenario={scenario} />
 }
 
-function Workspace({ userId }: { userId?: number }) {
+function Workspace({ userId, scenario }: { userId?: number; scenario: GmvScenario }) {
   const [params] = useSearchParams()
-  const back = params.get('lesson') === 'warehouse' ? projectPath + '?lesson=warehouse' : projectPath
-  const { state, execute, busy, error } = useGmvWorkspace()
+  const multi = scenario === 'multi-day'
+  const steps = multi ? multiDayCopy : stageCopy
+  const fromLesson = params.get('lesson') === 'warehouse'
+  const back = projectPath + (fromLesson ? '?lesson=warehouse' : '')
+  const other = new URLSearchParams()
+  if (!multi) other.set('scenario', 'multi-day')
+  if (fromLesson) other.set('lesson', 'warehouse')
+  const { state, execute, busy, error } = useGmvWorkspace(true, scenario)
   const [selected, select] = useState<Step>()
-  const { drafts, updateDrafts, local } = useGmvDrafts(userId)
+  const { drafts, updateDrafts, local } = useGmvDrafts(userId, scenario)
   const [lastAction, setLastAction] = useState<'preview' | 'save'>()
   const loading = !!busy
   const refresh = async () => {
@@ -54,14 +65,14 @@ function Workspace({ userId }: { userId?: number }) {
   }
 
   const saved = step === 'publish' ? undefined : state.stages[step]
-  const copy = step === 'publish' ? undefined : stageCopy[step]
+  const copy = step === 'publish' ? undefined : steps[step]
   const input = step === 'publish' ? undefined : stageInput(state, step)
-  const sql = step === 'publish' ? '' : drafts[step] ?? saved?.sql ?? stageCopy[step].starter
+  const sql = step === 'publish' ? '' : drafts[step] ?? saved?.sql ?? steps[step].starter
   const run = lastAction && state.run?.stage === step ? state.run : undefined
   const result = run?.result ?? (!run && saved && !saved.stale && saved.sql === sql ? saved.result : undefined)
   const modify = (value: string) => {
     if (step !== 'publish') {
-      const original = saved?.sql ?? stageCopy[step].starter
+      const original = saved?.sql ?? steps[step].starter
       updateDrafts(step, value === original ? undefined : value)
     }
     setLastAction(undefined)
@@ -77,7 +88,7 @@ function Workspace({ userId }: { userId?: number }) {
     }
   }
   const dirty = (stage: GmvStage) => drafts[stage] !== undefined &&
-    drafts[stage] !== (state.stages[stage]?.sql ?? stageCopy[stage].starter)
+    drafts[stage] !== (state.stages[stage]?.sql ?? steps[stage].starter)
   const unsaved = stages.some(dirty)
   const submitted = saved && !saved.stale && sql === saved.sql
   const next = step === 'clean' ? 'store' : step === 'store' ? 'daily' : 'publish'
@@ -86,11 +97,14 @@ function Workspace({ userId }: { userId?: number }) {
 
   return (
     <div className="gmv-workspace">
-      <PageHeader title="成交日报" description="运营要核对 8 月 1 日的成交额。请从订单更新记录做出一份不重复计数的日报。"
-        meta={<Space wrap><Tag color="blue">模拟数据</Tag><span>业务日期 {state.dt}</span>
-          <span>{state.late ? '已收到次日更正' : '首批订单'}</span></Space>}
+      <PageHeader title={multi ? '多日成交日报' : '成交日报'} description={multi
+        ? '逐日核对两天的成交额，再追踪跨日更正。选练进度独立保存，不计入基础项目交接与求职作品。'
+        : '运营要核对 8 月 1 日的成交额。请从订单更新记录做出一份不重复计数的日报。'}
+        meta={<Space wrap><Tag color="blue">模拟数据</Tag><span>业务日期 {businessDates(state).join('、')}</span>
+          <span>{state.late ? multi ? '已收到跨日更正' : '已收到次日更正' : '首批订单'}</span></Space>}
         extra={<Space wrap>
           <Link to={back}><ArrowLeftOutlined /> 返回实战项目</Link>
+          <Link to={{ pathname: gmvWorkspacePath, search: other.toString() }}>{multi ? '切回基础日报' : '进阶选练 · 多日成交日报'}</Link>
           <Button icon={<ReloadOutlined />} disabled={loading} onClick={() => void refresh()}>刷新进度</Button>
         </Space>}
       />
@@ -114,7 +128,7 @@ function Workspace({ userId }: { userId?: number }) {
       </nav>
 
       {step === 'publish' ? (
-        <Publish state={state} disabled={loading || unsaved} unsaved={unsaved} back={back}
+        <Publish state={state} disabled={loading || unsaved} unsaved={unsaved} back={back} multi={multi}
           onAction={(action) => void advance(action, state.revision)} />
       ) : copy && input && (
         <>
@@ -122,7 +136,7 @@ function Workspace({ userId }: { userId?: number }) {
             <DataSurface title="这一步要做什么" label="工作要求"
               extra={<Link target="_blank" rel="noopener noreferrer" to={`/learning/course/${copy.lesson}`}>读讲义 ↗</Link>}>
               <p>{copy.request}</p>
-              {state.late && step === 'clean' && <p>凌晨又收到一条更新。先看它的业务日期和订单号，再判断要重算哪一天。</p>}
+              {state.late && step === 'clean' && <p>{multi ? '8 月 3 日 00:15 收到的更正在输入表首行。' : '凌晨又收到一条更新。'}先看它的业务日期和订单号，再判断要重算哪一天。</p>}
               <p className="gmv-muted">按以下顺序输出字段</p>
               <code>{copy.fields}</code>
               <details key={step} className="gmv-hint"><summary>需要一点提示</summary><p>{copy.hint}</p></details>
@@ -162,6 +176,7 @@ function Workspace({ userId }: { userId?: number }) {
           <DataSurface title={`输入数据 · ${copy.input}`} label="输入数据" extra={`${input.rows.length} 行`}
             description={step === 'clean'
               ? 'dt 是业务日期，updated_at 是更新时间。quantity 是件数，unit_price 是单价，is_deleted 为 true 表示已删除。'
+                + (multi ? 'event_id 是事件编号，只在更新时间相同时比较。shop_id 为 NULL 表示门店待确认。' : '')
               : '这里展示的是你上一步保存的实际结果。'}>
             <QueryTable result={input} compact />
           </DataSurface>
@@ -171,46 +186,50 @@ function Workspace({ userId }: { userId?: number }) {
   )
 }
 
-function Publish({ state, disabled, unsaved, back, onAction }: {
-  state: GmvWorkspace; disabled: boolean; unsaved: boolean; back: string
+function Publish({ state, disabled, unsaved, back, multi, onAction }: {
+  state: GmvWorkspace; disabled: boolean; unsaved: boolean; back: string; multi: boolean
   onAction: (action: 'publish' | 'late' | 'replay') => void
 }) {
-  const daily = reportNumbers(state.stages.daily)
   const published = state.published && !state.published.stale
-  const clean = state.stages.clean!.result
-  const store = state.stages.store!.result
-  const sum = (table: typeof clean) => (table.rows.reduce((total, row) => total + Math.round(Number(row[3]) * 100), 0) / 100).toFixed(2)
-  const cleanTotal = sum(clean)
-  const storeTotal = sum(store)
-  const changes = correctionLines(state)
-  const matches = cleanTotal === daily?.amount && storeTotal === daily.amount && String(clean.rows.length) === daily.orders
+  const days = dailyChecks(state)
+  const matches = days.length > 0 && days.every(day => day.matches)
   return (
     <>
       <DataSurface title={published ? '已模拟发布' : '发布前对账'} label="发布前对账"
         description="核对明细、门店和日报三层的金额。模拟发布只在你的项目内生效。">
-        <div className="gmv-checks">
-          <div>订单明细 · {clean.rows.length} 笔<strong>{cleanTotal} 元</strong></div>
-          <div>门店汇总 · {store.rows.length} 家<strong>{storeTotal} 元</strong></div>
-          <div>成交日报 · {daily?.orders} 笔<strong>{daily?.amount} 元</strong></div>
-        </div>
+        {days.map(day => {
+          const changes = correctionLines(state, day.dt)
+          return <section className="gmv-day" key={day.dt} aria-label={day.dt + ' 对账'}>
+            {multi && <p className="gmv-day-heading"><strong>{day.dt}</strong>{day.matches ? '核对一致' : '需复查'}<span className="gmv-muted">
+              {day.missingCount ? `门店待确认 · ${day.missingCount} 笔 · ${yuan(day.missingAmount)} 元${day.matches ? '，已计入日报' : ''}` : '门店均已确认'}
+            </span></p>}
+            <div className="gmv-checks">
+              <div>订单明细 · {day.orderCount} 笔<strong>{yuan(day.orderAmount)} 元</strong></div>
+              <div>门店汇总 · {multi ? day.storeCount + ' 笔' : day.shopCount + ' 家'}<strong>{yuan(day.storeAmount)} 元</strong></div>
+              <div>成交日报 · {day.dailyCount} 笔<strong>{yuan(day.dailyAmount)} 元</strong></div>
+            </div>
+            {changes.length > 0 && <div className="gmv-impact">
+              <strong>{multi ? '跨日更正影响' : '次日更正影响'}</strong>
+              {changes.map((line) => <p key={line}>{line}</p>)}
+            </div>}
+          </section>
+        })}
         <p>{matches ? '订单数和三层金额核对一致。' : '金额或笔数对不上，请回到上一步检查。'}</p>
-        {changes.length > 0 && <div className="gmv-impact">
-          <strong>次日更正影响</strong>
-          {changes.map((line) => <p key={line}>{line}</p>)}
-        </div>}
-        {state.published && <p className="gmv-muted">{deliveryLine(state)} · {formatDateTime(state.published.at)}</p>}
+        {state.published && <p className="gmv-muted">{multi
+          ? state.published.stale ? '上次发布（已过期）' : state.late ? '已发布更正日报' : '已发布首版日报'
+          : deliveryLine(state)} · {formatDateTime(state.published.at)}</p>}
         {unsaved && <p role="alert">请回到标有“未保存”的步骤，保存或恢复 SQL 后再继续。</p>}
         <Space wrap>
           {!published && <Button type="primary" disabled={disabled || !matches} onClick={() => onAction('publish')}>模拟发布日报</Button>}
-          {published && !state.late && <Button type="primary" disabled={disabled} onClick={() => onAction('late')}>接收次日更正</Button>}
+          {published && !state.late && <Button type="primary" disabled={disabled} onClick={() => onAction('late')}>{multi ? '接收跨日更正' : '接收次日更正'}</Button>}
           {published && state.late && <Popconfirm title="从首批数据重新练习？" description="保留三步 SQL 和上次发布记录，需要重新计算。"
             okText="重新练习" cancelText="取消" onConfirm={() => onAction('replay')}>
             <Button disabled={disabled}>重新练习</Button>
           </Popconfirm>}
-          <Link to={back}>回项目写交接单</Link>
+          {!multi && <Link to={back}>回项目写交接单</Link>}
         </Space>
       </DataSurface>
-      <OrderReview key={state.stages.daily?.revision} state={state} />
+      {!multi && <OrderReview key={state.stages.daily?.revision} state={state} />}
       <DataSurface title="各步执行记录" label="执行记录">
         {stages.map((key) => {
           const record = state.stages[key]!

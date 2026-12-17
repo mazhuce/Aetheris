@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { GmvStage } from '@/api/gmvWorkspace'
+import type { GmvScenario, GmvStage } from '@/api/gmvWorkspace'
 import { stages } from './gmvFlow'
 
 type Drafts = Partial<Record<GmvStage, string>>
@@ -20,8 +20,9 @@ function load(key?: string): Drafts {
 }
 
 // 只在当前标签页保留学员手动修改的查询，不把草稿发给其他步骤或写入判分记录。
-export function useGmvDrafts(userId?: number) {
-  const key = userId ? `aetheris.learning.gmv.sql.v1.${userId}` : undefined
+export function useGmvDrafts(userId?: number, scenario: GmvScenario = 'basic') {
+  const suffix = scenario === 'basic' ? '' : '.' + scenario
+  const key = userId ? `aetheris.learning.gmv.sql.v1.${userId}${suffix}` : undefined
   const [drafts, setDrafts] = useState(() => load(key))
   const [local, setLocal] = useState(!!key)
 

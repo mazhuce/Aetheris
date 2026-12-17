@@ -16,18 +16,40 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
-/** 一个账号一份项目进度。写入已通过的查询结果，不重复执行上一阶段的学员 SQL。 */
+/** 按账号与场景保留项目进度。写入已通过的查询结果，不重复执行上一阶段的学员 SQL。 */
 @Service
 public class GmvWorkspaceService {
     private static final List<String> STAGES = List.of("clean", "store", "daily");
     private static final String CONFLICT = "另一个页面已更新这份日报，请刷新进度后再操作。";
     private final JdbcTemplate db;
     private final SqlSandboxExecutor executor;
+
+    // 表名只取自服务端常量。基础项目的旧接口和项目列表继续使用 V45 的记录。
+    public enum Scenario {
+        BASIC("learning.gmv_workspace", """
+                SELECT dt, order_id, shop_id, quantity, unit_price, is_deleted::text, updated_at
+                  FROM learning.gmv_source WHERE NOT late OR ? ORDER BY updated_at, order_id
+                """, GmvStage.CLEAN, GmvStage.STORE, GmvStage.DAILY),
+        MULTI_DAY("learning.gmv_multi_workspace", """
+                SELECT dt, order_id, shop_id, quantity, unit_price, is_deleted::text, updated_at, event_id
+                  FROM learning.gmv_multi_source WHERE NOT late OR ? ORDER BY late DESC, updated_at, order_id, event_id
+                """, GmvStage.MULTI_CLEAN, GmvStage.MULTI_STORE, GmvStage.MULTI_DAILY);
+
+        private final String table;
+        private final String sourceSql;
+        private final Map<String, GmvStage> steps;
+
+        Scenario(String table, String sourceSql, GmvStage clean, GmvStage store, GmvStage daily) {
+            this.table = table;
+            this.sourceSql = sourceSql;
+            this.steps = Map.of("clean", clean, "store", store, "daily", daily);
+        }
+    }
 
     public GmvWorkspaceService(JdbcTemplate db, SqlSandboxExecutor executor) {
         this.db = db;
@@ -52,13 +74,17 @@ public class GmvWorkspaceService {
     private record State(boolean late, Map<String, Artifact> stages, Artifact published, FirstIssue firstIssue) {}
 
     public Snapshot load(long uid) {
+        return load(uid, Scenario.BASIC);
+    }
+
+    public Snapshot load(long uid, Scenario scenario) {
         if (!Boolean.TRUE.equals(db.queryForObject("""
                 SELECT EXISTS(SELECT FROM learning.project WHERE code='proj-gmv' AND status='published')
                 """, Boolean.class))) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "成交日报暂未开放。");
         }
         record Stored(long revision, State state) {}
-        Stored saved = db.query("SELECT revision, state::text FROM learning.gmv_workspace WHERE learner_uid=?",
+        Stored saved = db.query("SELECT revision, state::text FROM " + scenario.table + " WHERE learner_uid=?",
                 (rs, index) -> {
                     try {
                         State state = Json.MAPPER.readValue(rs.getString(2), State.class);
@@ -67,22 +93,35 @@ public class GmvWorkspaceService {
                         throw new IllegalStateException("项目记录暂时无法读取，请联系管理员。", invalid);
                     }
                 }, uid).stream().findFirst().orElse(new Stored(0, new State(false, Map.of(), null, null)));
-        return snapshot(saved.revision(), saved.state(), null);
+        return snapshot(scenario, saved.revision(), saved.state(), null);
     }
 
-    private Snapshot snapshot(long revision, State state, Run run) {
-        var rows = db.query("""
-                SELECT dt, order_id, shop_id, quantity, unit_price, is_deleted::text, updated_at
-                  FROM learning.gmv_source WHERE NOT late OR ? ORDER BY updated_at, order_id
-                """, (rs, index) -> List.of(rs.getString(1), rs.getString(2), rs.getString(3),
-                rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7)), state.late());
-        Table raw = new Table(List.of("dt", "order_id", "shop_id", "quantity", "unit_price", "is_deleted", "updated_at"),
-                rows, false);
-        return new Snapshot(revision, "2026-08-01", state.late(), raw, state.stages(), state.published(), state.firstIssue(), run);
+    private Snapshot snapshot(Scenario scenario, long revision, State state, Run run) {
+        Table raw = db.query(scenario.sourceSql, rs -> {
+            var metadata = rs.getMetaData();
+            var columns = new ArrayList<String>();
+            for (int i = 1; i <= metadata.getColumnCount(); i++) columns.add(metadata.getColumnLabel(i));
+            var rows = new ArrayList<List<String>>();
+            while (rs.next()) {
+                var row = new ArrayList<String>(columns.size());
+                // SQL NULL 必须原样交给沙箱和界面，不能转成字符串或虚构门店。
+                for (int i = 1; i <= columns.size(); i++) row.add(rs.getString(i));
+                rows.add(row);
+            }
+            return new Table(columns, rows, false);
+        }, state.late());
+        // 兼容基础日报的 dt 字段。多日实训以原始记录中的业务日为准，与更正到达顺序无关。
+        String firstDate = raw.rows().stream().map(List::getFirst).min(String::compareTo)
+                .orElseThrow(() -> new IllegalStateException("日报样本为空，请联系管理员。"));
+        return new Snapshot(revision, firstDate, state.late(), raw, state.stages(), state.published(), state.firstIssue(), run);
     }
 
     public Snapshot apply(long uid, Command command) {
-        Snapshot current = load(uid);
+        return apply(uid, Scenario.BASIC, command);
+    }
+
+    public Snapshot apply(long uid, Scenario scenario, Command command) {
+        Snapshot current = load(uid, scenario);
         if (current.revision() != command.revision()) throw new IllegalStateException(CONFLICT);
         long revision = current.revision() + 1;
         var stages = new LinkedHashMap<>(current.stages());
@@ -98,7 +137,7 @@ public class GmvWorkspaceService {
                 Table input = position == 0 ? current.raw() : ready(stages, STAGES.get(position - 1)).result();
                 try {
                     var check = executor.checkGmvStage(SandboxService.schemaOf(uid),
-                            GmvStage.valueOf(key.toUpperCase(Locale.ROOT)), input.rows(), command.sql());
+                            scenario.steps.get(key), input.rows(), command.sql());
                     run = new Run(key, check.passed(), check.message(), Table.from(check.result()), check.result().durationMs());
                 } catch (SqlSandboxExecutor.SqlExecutionException error) {
                     run = new Run(key, false, error.getMessage(), null, null);
@@ -143,14 +182,14 @@ public class GmvWorkspaceService {
         // 查询阶段不持有业务表锁。只在提交结果时检查本次读取的版本仍为最新。
         int changed = current.revision() == 0
                 ? db.update("""
-                    INSERT INTO learning.gmv_workspace (learner_uid, revision, state) VALUES (?, ?, ?::jsonb)
+                    INSERT INTO %s (learner_uid, revision, state) VALUES (?, ?, ?::jsonb)
                     ON CONFLICT (learner_uid) DO NOTHING
-                    """, uid, revision, json)
+                    """.formatted(scenario.table), uid, revision, json)
                 : db.update("""
-                    UPDATE learning.gmv_workspace SET revision=?, state=?::jsonb WHERE learner_uid=? AND revision=?
-                    """, revision, json, uid, current.revision());
+                    UPDATE %s SET revision=?, state=?::jsonb WHERE learner_uid=? AND revision=?
+                    """.formatted(scenario.table), revision, json, uid, current.revision());
         if (changed != 1) throw new IllegalStateException(CONFLICT);
-        return snapshot(revision, next, run);
+        return snapshot(scenario, revision, next, run);
     }
 
     private static Artifact ready(Map<String, Artifact> stages, String key) {

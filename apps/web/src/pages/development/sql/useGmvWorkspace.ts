@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { readGmvWorkspace, runGmvCommand, type GmvWorkspace, type GmvCommand } from '@/api/gmvWorkspace'
+import { readGmvWorkspace, runGmvCommand, type GmvWorkspace, type GmvCommand, type GmvScenario } from '@/api/gmvWorkspace'
 
 // 页面以账号会话为 key。切换账号或离开时不接收上一个请求的结果。
-export function useGmvWorkspace(enabled = true) {
+export function useGmvWorkspace(enabled = true, scenario: GmvScenario = 'basic') {
   const [state, setState] = useState<GmvWorkspace>()
   const [busy, setBusy] = useState<'read' | GmvCommand['action']>()
   const [error, setError] = useState('')
@@ -15,7 +15,7 @@ export function useGmvWorkspace(enabled = true) {
     setBusy(command?.action ?? 'read')
     setError('')
     try {
-      const result = command ? await runGmvCommand(command) : await readGmvWorkspace(pending.signal)
+      const result = command ? await runGmvCommand(command, scenario) : await readGmvWorkspace(pending.signal, scenario)
       if (!pending.signal.aborted) {
         setState(result)
         return result
@@ -32,7 +32,7 @@ export function useGmvWorkspace(enabled = true) {
         setBusy(undefined)
       }
     }
-  }, [])
+  }, [scenario])
 
   useEffect(() => {
     if (enabled) void execute()

@@ -3,6 +3,7 @@ package com.aetheris.learning.web;
 import com.aetheris.learning.security.CurrentUser;
 import com.aetheris.learning.service.GmvWorkspaceService;
 import com.aetheris.learning.service.GmvWorkspaceService.Command;
+import com.aetheris.learning.service.GmvWorkspaceService.Scenario;
 import com.aetheris.learning.service.GmvWorkspaceService.Snapshot;
 import jakarta.validation.Valid;
 import org.springframework.http.CacheControl;
@@ -32,5 +33,16 @@ public class GmvWorkspaceController {
     public ResponseEntity<Snapshot> apply(@RequestAttribute(CurrentUser.ATTRIBUTE) CurrentUser user,
                                           @Valid @RequestBody Command input) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(workspace.apply(user.uid(), input));
+    }
+
+    @GetMapping("/multi-day")
+    public ResponseEntity<Snapshot> findMultiDay(@RequestAttribute(CurrentUser.ATTRIBUTE) CurrentUser user) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(workspace.load(user.uid(), Scenario.MULTI_DAY));
+    }
+
+    @PostMapping("/multi-day")
+    public ResponseEntity<Snapshot> applyMultiDay(@RequestAttribute(CurrentUser.ATTRIBUTE) CurrentUser user,
+                                                  @Valid @RequestBody Command input) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(workspace.apply(user.uid(), Scenario.MULTI_DAY, input));
     }
 }

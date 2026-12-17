@@ -92,6 +92,7 @@ describe('项目详情', () => {
   it('从教材进入工作区保留返回路径，模拟发布和独立练习分别统计', async () => {
     page()
     expect(await screen.findByText('下一步 · 清洗订单')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /进阶选练/ })).toHaveAttribute('href', '/development/training/gmv?scenario=multi-day&lesson=warehouse')
     expect(screen.getByText('练习通过 1/3')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '进入数据工作区' }))
     expect(screen.getByText('/development/training/gmv?lesson=warehouse')).toBeInTheDocument()

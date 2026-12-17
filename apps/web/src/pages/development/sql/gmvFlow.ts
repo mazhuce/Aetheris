@@ -30,6 +30,25 @@ export const stageCopy = {
   }
 }
 
+export const multiDayCopy = {
+  clean: {
+    ...stageCopy.clean,
+    request: '订单号跨天唯一。每单先取 updated_at 最晚的版本，时间相同取 event_id 最大的版本。再排除已删除或数量不为正的订单。保留原业务日和空门店，金额为数量乘单价。',
+    hint: '按 order_id 分组，依次用 updated_at DESC、event_id DESC 排序。门店未知时保留 NULL，不能沿用旧版本的门店。',
+    starter: 'SELECT *\nFROM gmv_raw\nORDER BY order_id, updated_at, event_id'
+  },
+  store: {
+    ...stageCopy.store,
+    request: '按业务日和门店汇总订单笔数与金额。每天将 shop_id 为 NULL 的订单单独汇总为一行，门店号保留 NULL。',
+    hint: '按 dt 和 shop_id 分组。COUNT(shop_id) 会跳过空值，用 COUNT(*) 数订单。'
+  },
+  daily: {
+    ...stageCopy.daily,
+    request: '每个业务日输出一行。汇总门店的订单数与金额，门店未知的订单同样计入当日成交额。',
+    starter: 'SELECT *\nFROM gmv_store\nORDER BY dt, shop_id'
+  }
+}
+
 export function nextStep(state: GmvWorkspace) {
   return stages.find((key) => !state.stages[key] || state.stages[key]?.stale) ?? 'publish'
 }
@@ -62,16 +81,21 @@ export function projectStepLabel(step: ProjectView['workspaceStep']) {
 }
 
 // 对比学员两次实际产出的表。以分为单位，避免浮点减法把 199 元显示成 198.999…。
-export function correctionLines(state: GmvWorkspace): string[] {
+export function correctionLines(state: GmvWorkspace, date = state.dt): string[] {
   const { firstIssue, stages } = state
   if (!firstIssue || !state.late || !stages.clean || stages.clean.stale || !stages.daily || stages.daily.stale) return []
   const cents = (amount: string | null) => Math.round(Number(amount) * 100)
   const money = (amount: number) => (amount / 100).toFixed(2) + ' 元'
-  const before = cents(firstIssue.daily.rows[0][2])
-  const after = cents(stages.daily.result.rows[0][2])
+  const first = firstIssue.daily.rows.find(([dt]) => dt === date)
+  const currentDay = stages.daily.result.rows.find(([dt]) => dt === date)
+  if (!first || !currentDay) return []
+  const before = cents(first[2])
+  const after = cents(currentDay[2])
   const delta = after - before
-  const lines = [`首版 ${money(before)} → 更正后 ${money(after)}，${delta < 0 ? '减少' : '增加'} ${money(Math.abs(delta))}。`]
-  const orders = (table: GmvTable) => new Map(table.rows.map(([, id, shop, amount]) => [id, { shop, value: cents(amount) }]))
+  const lines = [delta === 0 ? `首版与更正后均为 ${money(after)}，金额未变。`
+    : `首版 ${money(before)} → 更正后 ${money(after)}，${delta < 0 ? '减少' : '增加'} ${money(Math.abs(delta))}。`]
+  const orders = (table: GmvTable) => new Map(table.rows.filter(([dt]) => dt === date)
+    .map(([, id, shop, amount]) => [id, { shop: shop ?? '未知', value: cents(amount) }]))
   const oldRows = orders(firstIssue.orders)
   const newRows = orders(stages.clean.result)
   for (const id of new Set([...oldRows.keys(), ...newRows.keys()])) {

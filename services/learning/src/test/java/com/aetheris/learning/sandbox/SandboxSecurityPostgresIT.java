@@ -8,11 +8,14 @@ import com.aetheris.learning.repository.LearningRepository;
 import com.aetheris.learning.security.CurrentUser;
 import com.aetheris.learning.service.GmvWorkspaceService;
 import com.aetheris.learning.service.GmvWorkspaceService.Command;
+import com.aetheris.learning.service.GmvWorkspaceService.Scenario;
 import com.aetheris.learning.service.ProgressService;
 import com.aetheris.learning.service.SubmissionService;
+import com.aetheris.learning.support.Json;
 import com.aetheris.learning.web.CourseProgressController;
 import com.aetheris.learning.web.CourseExampleController;
 import com.aetheris.learning.web.GlobalExceptionHandler;
+import com.aetheris.learning.web.GmvWorkspaceController;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -148,6 +151,90 @@ class SandboxSecurityPostgresIT {
         assertThat(replay.late()).isFalse();
         assertThat(replay.firstIssue()).isNull();
         assertThat(jdbc.queryForObject("SELECT to_regnamespace('sb_u73119') IS NULL", Boolean.class)).isTrue();
+    }
+
+    @Test
+    void multiDayGmvSeparatesProgressAndReconcilesOnlyTheCorrectedBusinessDay() throws Exception {
+        var work = new GmvWorkspaceService(jdbc, executor);
+        var web = MockMvcBuilders.standaloneSetup(new GmvWorkspaceController(work))
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        var scenario = Scenario.MULTI_DAY;
+        long uid = 73121L;
+        var learner = new CurrentUser(uid, "learner", null);
+        String endpoint = "/api/learning/projects/proj-gmv/workspace/multi-day";
+        String clean = """
+                WITH ranked AS (
+                    SELECT *, row_number() OVER (PARTITION BY order_id ORDER BY updated_at DESC, event_id DESC) AS rn
+                    FROM gmv_raw
+                )
+                SELECT dt, order_id, shop_id, quantity * unit_price AS amount
+                FROM ranked WHERE rn=1 AND NOT is_deleted AND quantity>0
+                """;
+        String store = "SELECT dt, shop_id, count(*) AS order_count, sum(amount) AS gmv FROM gmv_clean GROUP BY dt, shop_id";
+        String daily = "SELECT dt, sum(order_count) AS order_count, sum(gmv) AS gmv FROM gmv_store GROUP BY dt ORDER BY dt DESC";
+        web.perform(get(endpoint).requestAttr(CurrentUser.ATTRIBUTE, learner))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.raw.columns[7]").value("event_id"))
+                .andExpect(jsonPath("$.raw.rows.length()").value(11))
+                .andExpect(jsonPath("$.raw.rows[2][2]").value(nullValue()));
+        for (String wrong : new String[]{clean.replace("event_id DESC", "event_id ASC"),
+                clean.replace("updated_at DESC, ", ""), clean + " AND shop_id IS NOT NULL",
+                clean.replace("FROM gmv_raw", "FROM gmv_raw WHERE NOT is_deleted")}) {
+            var failure = work.apply(uid, scenario, new Command("save", "clean", wrong, 0L));
+            assertThat(failure.run().passed()).isFalse();
+            assertThat(failure.revision()).isZero();
+        }
+        // 只适用于可见样本的过滤必须被另一组日期拦下。
+        var hardcoded = work.apply(uid, scenario, new Command("preview", "clean", clean + " AND dt <= '2026-08-02'", 0L));
+        assertThat(hardcoded.run().message()).contains("换一批订单");
+        assertThat(work.load(uid, scenario).stages()).isEmpty();
+        web.perform(post(endpoint).requestAttr(CurrentUser.ATTRIBUTE, learner).contentType(APPLICATION_JSON)
+                        .content(Json.write(new Command("save", "clean", clean, 0L))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.run.passed").value(true))
+                .andExpect(jsonPath("$.stages.clean.result.rows.length()").value(6));
+        assertThat(workspaceStep(uid)).isNull();
+        assertThat(work.load(uid).revision()).isZero();
+        assertThat(work.load(uid + 1, scenario).stages()).isEmpty();
+        assertThatThrownBy(() -> work.apply(uid, scenario, new Command("save", "clean", clean, 0L)))
+                .isInstanceOf(IllegalStateException.class);
+        var wrongCount = work.apply(uid, scenario, new Command("save", "store", store.replace("count(*)", "count(shop_id)"), 1L));
+        assertThat(wrongCount.run().passed()).isFalse();
+        var stores = work.apply(uid, scenario, new Command("save", "store", store, 1L));
+        assertThat(stores.stages().get("store").result().rows()).anySatisfy(row ->
+                assertThat(row).containsExactly("2026-08-02", null, "2", "48.25"));
+        assertThat(work.apply(uid, scenario, new Command("save", "daily",
+                daily.replace("GROUP BY dt", "WHERE shop_id IS NOT NULL GROUP BY dt"), 2L)).run().passed()).isFalse();
+        work.apply(uid, scenario, new Command("save", "daily", daily, 2L));
+        var first = work.apply(uid, scenario, new Command("publish", null, null, 3L));
+        assertThat(first.published().result().rows()).satisfiesExactly(
+                row -> assertThat(row).containsExactly("2026-08-02", "3", "60.65"),
+                row -> assertThat(row).containsExactly("2026-08-01", "3", "84.3"));
+        var late = work.apply(uid, scenario, new Command("late", null, null, 4L));
+        assertThat(late.raw().rows()).hasSize(12);
+        assertThat(late.raw().rows().getFirst()).startsWith("2026-08-01", "2002", "9002");
+        assertThat(late.dt()).isEqualTo("2026-08-01");
+        assertThat(late.stages().values()).allMatch(GmvWorkspaceService.Artifact::stale);
+        assertThatThrownBy(() -> work.apply(uid, scenario, new Command("publish", null, null, 5L)))
+                .isInstanceOf(IllegalStateException.class);
+        var wrongDate = work.apply(uid, scenario, new Command("save", "clean",
+                clean.replace("SELECT dt,", "SELECT updated_at::date AS dt,"), 5L));
+        assertThat(wrongDate.run().passed()).isFalse();
+        assertThat(wrongDate.revision()).isEqualTo(5L);
+        assertThat(wrongDate.firstIssue().daily()).isEqualTo(first.published().result());
+        work.apply(uid, scenario, new Command("save", "clean", clean, 5L));
+        work.apply(uid, scenario, new Command("save", "store", store, 6L));
+        work.apply(uid, scenario, new Command("save", "daily", daily, 7L));
+        var corrected = work.apply(uid, scenario, new Command("publish", null, null, 8L));
+        assertThat(corrected.published().result().rows()).satisfiesExactly(
+                row -> assertThat(row).containsExactly("2026-08-02", "3", "60.65"),
+                row -> assertThat(row).containsExactly("2026-08-01", "3", "113.8"));
+        assertThat(corrected.firstIssue().daily()).isEqualTo(first.published().result());
+        var replay = work.apply(uid, scenario, new Command("replay", null, null, 9L));
+        assertThat(replay.firstIssue()).isNull();
+        assertThat(replay.raw().rows()).hasSize(11);
+        assertThat(work.load(uid).raw().rows()).hasSize(6);
+        assertThat(workspaceStep(uid)).isNull();
+        assertThat(jdbc.queryForObject("SELECT to_regnamespace('sb_u73121') IS NULL", Boolean.class)).isTrue();
     }
 
     @Test
