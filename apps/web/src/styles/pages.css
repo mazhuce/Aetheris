@@ -20,7 +20,6 @@
   justify-content: space-between;
   gap: var(--space-6);
   padding-bottom: var(--space-4);
-  border-bottom: 1px solid var(--border-subtle);
 }
 
 .dashboard-intro h1 {
@@ -245,11 +244,6 @@
   gap: var(--space-3);
   min-height: var(--surface-min-h-tight);
   padding: var(--space-3) var(--space-4);
-  border-right: 1px solid var(--border-subtle);
-}
-
-.metric-item:last-child {
-  border-right: 0;
 }
 
 .metric-icon {
@@ -314,12 +308,12 @@
 
 .learning-overview .section-header-actions a {
   color: var(--text-secondary);
+  text-decoration: none;
   font-size: var(--font-table);
 }
 
 .learning-overview .section-header-actions a:hover {
   color: var(--text-primary);
-  text-decoration: underline;
 }
 
 .learning-practice {
@@ -370,7 +364,6 @@
 
 .learning-role-goal {
   margin: var(--space-4) 0 0;
-  border-top: 1px solid var(--border-subtle);
   padding: var(--space-4);
   font-size: var(--font-body);
   line-height: var(--leading-normal);
@@ -505,7 +498,6 @@
   justify-content: flex-end;
   min-height: var(--row-min-h);
   padding: var(--space-1) var(--space-4);
-  border-top: 1px solid var(--border-subtle);
 }
 
 .service-row {
@@ -515,13 +507,8 @@
   gap: var(--space-3);
   min-height: var(--row-min-h-tight);
   padding: 0 var(--space-4);
-  border-top: 1px solid var(--border-subtle);
   color: var(--text-tertiary);
   font-size: var(--font-meta);
-}
-
-.service-row:first-child {
-  border-top: 0;
 }
 
 .service-identity {
@@ -550,7 +537,6 @@
 .resource-note {
   margin-top: var(--space-3);
   padding-top: var(--space-3);
-  border-top: 1px solid var(--border-subtle);
 }
 
 .source-row,
@@ -559,7 +545,6 @@
   align-items: center;
   gap: var(--space-3);
   min-height: var(--row-min-h-tight);
-  border-top: 1px solid var(--border-subtle);
 }
 
 .source-list,
@@ -699,7 +684,6 @@
 .warehouse-layer-schemas {
   margin-top: var(--space-3);
   padding-top: var(--space-3);
-  border-top: 1px solid var(--border-subtle);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -743,7 +727,6 @@
 .conversation-sidebar {
   min-width: 0;
   overflow: hidden auto;
-  border-right: 1px solid var(--border-subtle);
   background: var(--bg-nav);
 }
 
@@ -753,7 +736,6 @@
   justify-content: space-between;
   height: 42px;
   padding: 0 var(--space-4);
-  border-bottom: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   font-size: var(--font-table);
   font-weight: var(--weight-semibold);
@@ -778,13 +760,17 @@
   cursor: pointer;
 }
 
-.conversation-item:hover,
-.conversation-item.active {
+.conversation-item:hover {
   background: var(--bg-hover);
 }
 
 .conversation-item.active {
-  box-shadow: inset 2px 0 0 var(--accent);
+  background: var(--bg-selected);
+}
+
+.conversation-item.active .conversation-title {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
 }
 
 .conversation-item .ant-list-item-action {
@@ -824,7 +810,6 @@
   gap: var(--space-4);
   min-height: 48px;
   padding: var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--border-subtle);
 }
 
 .assistant-identity,
@@ -1033,7 +1018,6 @@
 .assistant-composer {
   position: relative;
   padding: var(--space-3) var(--space-4) var(--space-5);
-  border-top: 1px solid var(--border-subtle);
   background: var(--bg-nav);
 }
 
@@ -1119,7 +1103,6 @@
   gap: var(--space-6);
   min-height: 72px;
   padding: var(--space-4) 0;
-  border-bottom: 1px solid var(--border-subtle);
 }
 
 .setting-row:first-child {
@@ -1213,7 +1196,6 @@
   gap: var(--space-4);
   height: 38px;
   padding: 0 var(--space-4);
-  border-bottom: 1px solid var(--preview-line);
   background: var(--preview-nav);
 }
 
@@ -1338,7 +1320,6 @@
   flex-direction: column;
   justify-content: space-between;
   padding: 30px clamp(40px, 6.5vw, 100px) 26px;
-  border-right: 1px solid var(--border-subtle);
   background: var(--bg-nav);
 }
 
@@ -1691,7 +1672,6 @@
   gap: var(--space-2);
   padding-top: var(--space-3);
   margin-top: var(--space-3);
-  border-top: 1px solid var(--border-subtle);
 }
 
 .dep-add-select {
@@ -1983,7 +1963,6 @@
   gap: var(--space-4) var(--space-5);
   align-items: end;
   padding-bottom: var(--space-4);
-  border-bottom: 1px solid var(--border-subtle);
 }
 
 .learn-meta-item {
@@ -2071,17 +2050,12 @@
   width: 100%;
   padding: var(--space-3);
   border: 0;
-  border-top: 1px solid var(--border-subtle);
   background: transparent;
   color: inherit;
   font-family: inherit;
   text-align: left;
   cursor: pointer;
   transition: background var(--motion-fast) ease;
-}
-
-.learn-lab-list > .learn-lab:first-child {
-  border-top: 0;
 }
 
 .learn-lab:hover {
@@ -2154,12 +2128,10 @@
   display: grid;
   gap: var(--space-1);
   padding-block: var(--space-3);
-  border-top: 1px solid var(--border-subtle);
 }
 
 .learn-skills > .learn-skill:first-child {
   padding-top: 0;
-  border-top: 0;
 }
 
 .learn-skills > .learn-skill:last-child {
@@ -2341,11 +2313,12 @@
 }
 
 .learn-electives a {
-  color: var(--text-primary);
+  color: var(--text-secondary);
+  text-decoration: none;
 }
 
 .learn-electives a:hover {
-  text-decoration: underline;
+  color: var(--text-primary);
 }
 
 .learn-check {

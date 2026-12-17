@@ -93,7 +93,6 @@
 
 .gmv-interview-review {
   padding-top: var(--space-5);
-  border-top: 1px solid var(--border-default);
 }
 
 .gmv-interview-review section,
@@ -114,8 +113,6 @@
 
 .gmv-interview-evidence {
   padding: var(--space-4);
-  border: 1px solid var(--border-subtle);
-  border-inline-start: 2px solid var(--accent-border);
   border-radius: var(--radius-sm);
   background: var(--bg-subtle);
   overflow-wrap: anywhere;
@@ -181,7 +178,6 @@
   gap: var(--space-3) var(--space-4);
   min-height: var(--row-min-h);
   padding-block: var(--space-2);
-  border-top: 1px solid var(--border-subtle);
 }
 
 .gmv-interview-results > li > strong {

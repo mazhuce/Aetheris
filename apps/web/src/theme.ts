@@ -193,7 +193,9 @@ export function getAppTheme(mode: ColorMode): ThemeConfig {
         itemColor: palette.tabItem,
         itemSelectedColor: palette.text,
         itemHoverColor: palette.tabHover,
-        inkBarColor: palette.primary
+        horizontalItemGutter: 4,
+        cardBg: 'transparent',
+        inkBarColor: 'transparent'
       },
       Tag: {
         defaultBg: palette.tagBg,

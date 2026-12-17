@@ -20,7 +20,7 @@
 .ant-card .ant-card-head {
   min-height: 42px;
   padding-inline: var(--space-5);
-  border-bottom-color: var(--border-subtle);
+  border-bottom: 0;
 }
 
 /* 卡片标题与 DataSurface 的 .section-header-copy h2 必须同级：
@@ -306,7 +306,7 @@
 .ant-modal .ant-modal-header,
 .ant-drawer .ant-drawer-header {
   margin-bottom: var(--space-5);
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 0;
   background: transparent;
 }
 
@@ -324,7 +324,7 @@
 .ant-modal .ant-modal-footer {
   margin-top: var(--space-6);
   padding-top: var(--space-5);
-  border-top: 1px solid var(--border-subtle);
+  border-top: 0;
 }
 
 .ant-drawer .ant-drawer-body {
@@ -361,14 +361,53 @@
   margin-bottom: var(--space-5);
 }
 
-.ant-tabs .ant-tabs-nav::before {
-  border-bottom-color: var(--border-subtle);
+.ant-tabs .ant-tabs-nav::before,
+.ant-tabs .ant-tabs-ink-bar {
+  display: none;
 }
 
 .ant-tabs .ant-tabs-tab {
-  padding-block: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
   color: var(--text-tertiary);
   font-size: var(--font-table);
+}
+
+.ant-tabs.ant-tabs-card > .ant-tabs-nav .ant-tabs-nav-list .ant-tabs-tab {
+  border: 0;
+  border-radius: var(--radius-md);
+}
+
+.ant-tabs .ant-tabs-tab:not(.ant-tabs-tab-disabled):not(.ant-tabs-tab-active):hover {
+  background: var(--bg-hover);
+}
+
+.ant-tabs .ant-tabs-nav .ant-tabs-tab.ant-tabs-tab-active {
+  background: var(--bg-selected);
+}
+
+.ant-tabs .ant-tabs-tab.ant-tabs-tab-active .ant-tabs-tab-btn {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+  text-shadow: none;
+}
+
+/* 保留分组标题和间距，隐藏组件默认的横线。 */
+.ant-divider.ant-divider-horizontal,
+.ant-divider.ant-divider-horizontal.ant-divider-with-text::before,
+.ant-divider.ant-divider-horizontal.ant-divider-with-text::after,
+.ant-drawer .ant-drawer-footer,
+.ant-collapse .ant-collapse-content {
+  border-block-start: 0;
+}
+
+.ant-list.ant-list-split .ant-list-item {
+  border-block-end: 0;
+}
+
+.ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item-divider {
+  height: 0;
+  margin-block: var(--space-2);
 }
 
 .ant-descriptions-bordered .ant-descriptions-view,
@@ -401,7 +440,7 @@
 }
 
 .ant-collapse > .ant-collapse-item {
-  border-bottom-color: var(--border-subtle);
+  border-bottom: 0;
 }
 
 /* 轨道用边框色而不是 --bg-raised：后者和卡片底色只差一档，

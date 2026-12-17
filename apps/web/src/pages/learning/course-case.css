@@ -77,7 +77,6 @@
 .case-decision {
   margin-top: var(--space-4);
   padding-top: var(--space-3);
-  border-top: 1px solid var(--border-subtle);
 }
 
 .case-decision h3 {

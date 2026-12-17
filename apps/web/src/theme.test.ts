@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { getAppTheme } from './theme'
 
 describe('app theme', () => {
+  it.each(['dark', 'light'] as const)('keeps tab indicators transparent in %s mode', mode => {
+    expect(getAppTheme(mode).components?.Tabs?.inkBarColor).toBe('transparent')
+  })
+
   it('keeps status colours stable across modes', () => {
     const dark = getAppTheme('dark').token
     const light = getAppTheme('light').token

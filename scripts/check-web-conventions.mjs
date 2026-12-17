@@ -1,11 +1,9 @@
 #!/usr/bin/env node
-// Enforces the typography half of docs/frontend-style.md: sizes must come from
-// tokens.css. A deliberate exception is allowed when the same line carries a
-// "例外：<reason>" comment. Structure (PageHeader/DataSurface) stays a review
-// rule; this guard only catches mechanical drift.
+// Mechanical checks from docs/frontend-style.md. Layout still needs visual review.
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { decorativeLines } from './web-decoration.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const src = path.join(root, 'apps', 'web', 'src')
@@ -35,7 +33,11 @@ for (const file of files) {
   const rel = path.relative(root, file).split(path.sep).join('/')
   const name = path.basename(file)
   if (name === 'tokens.css') continue
-  const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/)
+  const source = fs.readFileSync(file, 'utf8')
+  const lines = source.split(/\r?\n/)
+  for (const line of decorativeLines(source, file.endsWith('.css'))) {
+    violations.push(rel + ':' + line + '  装饰细线请改用底色、字重或间距。' + lines[line - 1].trim().slice(0, 100))
+  }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     if (line.includes(exception)) continue
@@ -47,7 +49,7 @@ for (const file of files) {
 }
 
 if (violations.length > 0) {
-  console.error('Web convention violations: font sizes must use tokens.css (--font-*).')
+  console.error('Web convention violations: use font tokens and avoid decorative lines. See docs/frontend-style.md.')
   console.error('Fix the line, or mark a deliberate exception on the same line: /* 例外：reason */')
   for (const item of violations) console.error('  ' + item)
   process.exit(1)

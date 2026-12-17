@@ -106,21 +106,7 @@
   position: relative;
   overflow: hidden;
   height: 96px;
-  border-bottom: 1px solid var(--border-subtle);
-  background:
-    linear-gradient(var(--dashboard-grid-line) 1px, transparent 1px),
-    linear-gradient(90deg, var(--dashboard-grid-line) 1px, transparent 1px),
-    var(--dashboard-preview-bg);
-  background-size: 18px 18px;
-}
-
-.template-miniature::after,
-.dashboard-card-preview::after {
-  position: absolute;
-  inset: 0;
-  content: '';
-  background: linear-gradient(180deg, transparent 50%, var(--dashboard-preview-shade));
-  pointer-events: none;
+  background: var(--dashboard-preview-bg);
 }
 
 .template-miniature i,
@@ -130,7 +116,6 @@
   border: 1px solid var(--dashboard-block-border);
   border-radius: 3px;
   background: var(--dashboard-block-bg);
-  box-shadow: inset 0 1px var(--dashboard-block-sheen);
 }
 
 .tone-emerald .template-miniature i:nth-child(3n),
@@ -234,7 +219,6 @@
   align-items: center;
   gap: 2px;
   padding: var(--space-2) var(--space-3);
-  border-top: 1px solid var(--border-subtle);
 }
 
 .dashboard-library-empty {
@@ -266,7 +250,6 @@
   height: 52px;
   flex: 0 0 52px;
   padding: 0 var(--space-4);
-  border-bottom: 1px solid var(--border-default);
   background: var(--bg-nav);
 }
 
@@ -301,7 +284,6 @@
 
 .editor-toolbar-left i {
   padding-left: var(--space-3);
-  border-left: 1px solid var(--border-default);
   color: var(--text-tertiary);
   font-size: var(--font-meta);
   font-style: normal;
@@ -325,19 +307,10 @@
   background: var(--bg-nav);
 }
 
-.dashboard-editor-palette {
-  border-right: 1px solid var(--border-default);
-}
-
-.dashboard-editor-inspector {
-  border-left: 1px solid var(--border-default);
-}
-
 .editor-panel-heading {
   display: grid;
   gap: 3px;
   padding: var(--space-5);
-  border-bottom: 1px solid var(--border-subtle);
 }
 
 .editor-panel-heading strong {
@@ -471,8 +444,7 @@
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
-  box-shadow: 0 1px 0 var(--dashboard-widget-edge);
-  transition: border-color var(--motion-fast), box-shadow var(--motion-fast);
+  transition: border-color var(--motion-fast);
 }
 
 .dashboard-canvas.is-editing .dashboard-widget:hover,
@@ -490,7 +462,6 @@
   justify-content: space-between;
   min-height: 38px;
   padding: 0 10px 0 12px;
-  border-bottom: 1px solid var(--border-subtle);
 }
 
 .dashboard-canvas.is-editing .dashboard-widget-header {
@@ -727,7 +698,6 @@
   justify-content: space-between;
   height: 56px;
   padding: 0 22px;
-  border-bottom: 1px solid var(--border-default);
   background: var(--stage-header-bg);
   backdrop-filter: blur(16px);
 }

@@ -23,7 +23,6 @@
   height: var(--topnav-height);
   flex: 0 0 var(--topnav-height);
   padding: 0 var(--space-5);
-  border-bottom: 1px solid var(--border-default);
   background: var(--bg-nav);
 }
 
@@ -116,15 +115,15 @@
 }
 
 .topnav-item {
-  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--space-3);
-  height: 100%;
+  height: var(--control-md);
+  align-self: center;
   flex: 0 0 auto;
   padding: 0 10px;
   border: 0;
-  border-radius: 0;
+  border-radius: var(--radius-md);
   color: var(--text-tertiary);
   background: transparent;
   font-size: var(--font-table);
@@ -135,17 +134,6 @@
   transition: color var(--motion-fast) ease, background var(--motion-fast) ease;
 }
 
-.topnav-item::after {
-  content: "";
-  position: absolute;
-  right: var(--space-3);
-  bottom: -1px;
-  left: var(--space-3);
-  height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: transparent;
-}
-
 .topnav-item:hover {
   color: var(--text-secondary);
   background: var(--nav-hover);
@@ -154,10 +142,7 @@
 .topnav-item.active {
   color: var(--text-primary);
   font-weight: var(--weight-semibold);
-}
-
-.topnav-item.active::after {
-  background: var(--accent);
+  background: var(--bg-selected);
 }
 
 .topnav-item-icon {
@@ -263,7 +248,6 @@
   width: 100%;
   height: var(--subnav-height);
   flex: 0 0 var(--subnav-height);
-  border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-app);
 }
 

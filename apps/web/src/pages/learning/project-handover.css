@@ -16,7 +16,6 @@
 }
 
 .project-requirements details {
-  border-top: 1px solid var(--border-subtle);
   padding-top: var(--space-4);
   margin-bottom: var(--space-5);
 }
